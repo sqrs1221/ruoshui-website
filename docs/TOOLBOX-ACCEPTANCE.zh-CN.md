@@ -26,3 +26,7 @@ python scripts/test-rhmath-toolbox-browser.py http://127.0.0.1:8000 --bundled
 截至 2026-12-31 核验，线上站点仍是 2026-11-29 的部署，通用工具箱入口返回 404。已核对的[生产发布记录](https://github.com/sqrs1221/ruoshui-website/actions/runs/49837839478)中，整站构建通过，但浏览器 XeLaTeX 与直接 SDK 字体验收未通过，发布任务没有运行。提交工具箱修复并不代表生产上线，不能据此跳过现有门禁。
 
 [Siglum ICU 候选运行](https://github.com/sqrs1221/ruoshui-website/actions/runs/50044648321)已取得重编 WASM 的八项探针结果及同批三份格式。本轮增加同一运行的格式和编译器配对检查，以及实际共享／隔离工作台的 Chromium PDF 冷启动和引擎切换验证。该候选仅在 CI 临时目录运行，不替换生产资源；候选烟测不替代生产门禁。
+
+二维码扫描：实测部分 Chromium 没有原生 `BarcodeDetector`。新增固定版本与摘要的本地二维码解码器，放在独立 Worker 中，限制输入文件、像素和执行时间，不上传图片。备用模式识别单码；多码识别仍依赖浏览器原生支持。
+
+候选工作台还独立核对双页 PDF 文本框与实际 SyncTeX 的两个源行坐标。仅临时构建允许通过现有严格头部校验的标准 XeTeX XDV 原点；生产解析策略不变。完整工程浏览器门禁仍需单独通过。

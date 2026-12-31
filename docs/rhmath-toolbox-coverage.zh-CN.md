@@ -72,7 +72,7 @@
 | 图片像素化 | 已有对应实现（已验收） | image-pixelate |
 | 图片隐写 | 部分（候选） | image-steg-hide/reveal：本地AES-GCM文本/小文件嵌入PNG及提取；不兼容腾讯格式；编辑压缩会破坏负载 |
 | 表情包制作 | 部分（候选） | image-caption：静态底部文字，未实现动画及贴纸 |
-| 二维码扫描 | 部分（候选） | qr-scan：依赖浏览器BarcodeDetector；不支持时明确提示 |
+| 二维码扫描 | 部分（候选） | qr-scan：优先浏览器 BarcodeDetector，再用本机 Worker 解码二维码；备用路径返回单码 |
 
 ## PDF
 

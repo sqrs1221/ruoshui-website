@@ -94,6 +94,22 @@ with sync_playwright() as pw:
         page.locator('#files a[download]').click()
     assert pdf.value.path().read_bytes().startswith(b'%PDF-')
     if '--bundled' in sys.argv:
+        # Deliberately exercise the shipped offline fallback even if native
+        # BarcodeDetector happens to be present on the CI browser.
+        page.add_init_script("Object.defineProperty(window, 'BarcodeDetector', {value:undefined})")
+        select('qr-generate')
+        marker='弱水 QR 123'
+        page.locator('#fields textarea').fill(marker)
+        page.locator('#run').click()
+        with page.expect_download() as qr:
+            page.locator('#files a[download]').click()
+        select('qr-scan')
+        page.locator('#fields input[type=file]').set_input_files({'name':'fixture-qr.png','mimeType':'image/png','buffer':qr.value.path().read_bytes()})
+        page.locator('#run').click()
+        expect(page.locator('#status')).to_have_text('完成（本机图像处理）')
+        with page.expect_download() as decoded:
+            page.locator('#files a[download]').click()
+        assert json.loads(decoded.value.path().read_text()) == [marker]
         select('yaml-to-json')
         page.locator('#run').click()
         expect(page.locator('#status')).to_have_text('完成（本机安全子集转换）')

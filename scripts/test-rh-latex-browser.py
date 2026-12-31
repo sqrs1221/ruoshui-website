@@ -7,7 +7,10 @@ parser.add_argument('--smoke', action='store_true', help='independent cold and e
 parser.add_argument('--handoff-only', action='store_true', help='only verify advanced ZIP transfer, no compiler execution')
 parser.add_argument('--handoff-output', type=pathlib.Path, help='new absolute directory for actual combined-book browser downloads')
 parser.add_argument('--handoff-input', type=pathlib.Path, help='actual independent workbench ZIPs for reverse acceptance')
+parser.add_argument('--verify-matching-xdv', action='store_true', help='also compare the candidate’s real XDV source points with words in its actual two-page PDF')
 args=parser.parse_args()
+if args.verify_matching_xdv and (args.smoke or args.handoff_only or args.modules_only):
+    parser.error('--verify-matching-xdv runs the complete project suite; do not combine it with a narrower gate')
 if args.handoff_input and (not args.handoff_only or not args.handoff_input.is_absolute() or args.handoff_output):
     parser.error('--handoff-input requires --handoff-only and an absolute directory, without --handoff-output')
 if args.handoff_output and (not args.handoff_only or not args.handoff_output.is_absolute()):
@@ -1147,6 +1150,9 @@ try:
         with page.expect_download() as event:
             page.locator("#syncDownload").click()
         assert b"SyncTeX Version:1" in pathlib.Path(event.value.path()).read_bytes()
+        if args.verify_matching_xdv:
+            from rhmath_matching_xdv import verify_pair
+            verify_pair(result, event.value.path())
         expect(page.locator("#syncMain")).to_be_enabled()
         page.locator("#source").evaluate("(el)=>{let n=el.value.indexOf('SyncSecondMarker');el.focus();el.setSelectionRange(n,n)}")
         page.locator("#syncMain").click()

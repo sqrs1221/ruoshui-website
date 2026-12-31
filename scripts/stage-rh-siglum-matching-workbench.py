@@ -81,6 +81,12 @@ def stage(target, engine, formats, sha, run):
         for field,old,new in (("workerUrl","worker.js","worker-matching.js"),("jsUrl","busytex.js","icu-rebuilt.js")):
             left=field+': '+('absolute(' if name=="session.js" else '')+'"/static/latex/'
             source=substitute(source,left+old+'"',left+new+'"')
+        if name=="workbench.js":
+            # This *disposable matched-pair build* also emits the standard XeTeX
+            # XDV inch-origin. Reject every nonstandard header as before. A real
+            # two-page PDF/SyncTeX coordinate comparison checks the opt-in in CI.
+            source=substitute(source,'identity2.runtime === "busytex" && identity2.engine === "xelatex"',
+                              '["busytex","siglum"].includes(identity2.runtime) && identity2.engine === "xelatex"')
         copies[name]=source
     out=target/"icu-matching"
     out.mkdir(exist_ok=False)
