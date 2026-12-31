@@ -24,3 +24,5 @@ python scripts/test-rhmath-toolbox-browser.py http://127.0.0.1:8000 --bundled
 浏览器脚本枚举实际目录，检查工具表单和深链接，并运行纯本机计算默认示例及选定的 Worker、图像、PDF、Markdown、下载和离页恢复操作。打开了全部目录入口不等于实际运行了全部工具。私有 OCR、在线模型、账号与存储后端、媒体录制或转写等需要服务或用户权限的功能不属于这项浏览器检查。
 
 截至 2026-12-31 核验，线上站点仍是 2026-11-29 的部署，通用工具箱入口返回 404。已核对的[生产发布记录](https://github.com/sqrs1221/ruoshui-website/actions/runs/49837839478)中，整站构建通过，但浏览器 XeLaTeX 与直接 SDK 字体验收未通过，发布任务没有运行。提交工具箱修复并不代表生产上线，不能据此跳过现有门禁。
+
+[Siglum ICU 候选运行](https://github.com/sqrs1221/ruoshui-website/actions/runs/50044648321)已取得重编 WASM 的八项探针结果及同批三份格式。本轮增加同一运行的格式和编译器配对检查，以及实际共享／隔离工作台的 Chromium PDF 冷启动和引擎切换验证。该候选仅在 CI 临时目录运行，不替换生产资源；候选烟测不替代生产门禁。

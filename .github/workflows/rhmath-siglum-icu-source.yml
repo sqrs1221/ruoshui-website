@@ -158,9 +158,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   differential:
-    needs: rebuild
+    needs: [rebuild, matching-formats]
+    if: ${{ !cancelled() && needs.rebuild.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -206,10 +207,26 @@ jobs:
         env:
           RHMATH_ICU_PROBE: rebuilt
         run: '"$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-siglum-icu-probe.py'
+      - uses: actions/download-artifact@v4
+        if: needs.matching-formats.result == 'success'
+        with:
+          name: siglum-matching-formats-not-release
+          path: ${{ runner.temp }}/same-run-formats
+      - name: Exercise the same-run matching pair in the real shared and isolated workbench (not release)
+        if: needs.matching-formats.result == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-rh-latex.mjs "$RUNNER_TEMP/matching-workbench"
+          python3 -B scripts/stage-rh-siglum-matching-workbench.py "$RUNNER_TEMP/matching-workbench/static/latex" dist-rh-latex/static/latex "$RUNNER_TEMP/same-run-formats"
+          export RHMATH_LATEX_DIST="$RUNNER_TEMP/matching-workbench"
+          "$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-latex-browser.py --smoke | tee "$RUNNER_TEMP/rhmath-matching-workbench.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: siglum-rebuilt-icu-browser-evidence
-          path: ${{ runner.temp }}/rhmath-sdk-probe-*.json
+          path: |
+            ${{ runner.temp }}/rhmath-sdk-probe-*.json
+            ${{ runner.temp }}/rhmath-matching-workbench.log
           if-no-files-found: error
           retention-days: 14
