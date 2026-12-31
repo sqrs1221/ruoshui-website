@@ -76,7 +76,7 @@ def stage(target, engine, formats, sha, run):
     for name in ("workbench.js","session.js"):
         source=(target/name).read_text()
         source=substitute(source,'wasmUrl: latexRuntimeOrigin + "/wasm/busytex.wasm"',
-                          'wasmUrl: new URL("/static/latex/icu-rebuilt.wasm", location.href).href')
+                          'wasmUrl: new URL("/static/latex/icu-rebuilt.wasm", document.baseURI).href')
         # Only replace the compiler constructor's options, not unrelated asset inventories.
         for field,old,new in (("workerUrl","worker.js","worker-matching.js"),("jsUrl","busytex.js","icu-rebuilt.js")):
             left=field+': '+('absolute(' if name=="session.js" else '')+'"/static/latex/'
