@@ -1212,6 +1212,11 @@ try:
             for marker in ("Theorem1followsfrom","Thetypesettingreferenceis[1].","TheTeXbook","Addison-Wesley,1984."):
                 assert marker in plain,plain
         page.locator("#clearHandoff").click()
+        # The dependencies drawer is initially collapsed on a mobile layout.
+        # Open it through its visible summary, exactly as a reader would.
+        if not page.locator("#clearFiles").is_visible():
+            page.get_by_text("打开主文件与附加项目依赖",exact=True).click()
+        expect(page.locator("#clearFiles")).to_be_visible()
         page.locator("#clearFiles").click()
         page.locator("#autoCompile").check()
         page.locator("#source").fill(r"\documentclass{article}\begin{document}AutoCompileMarker\end{document}")
