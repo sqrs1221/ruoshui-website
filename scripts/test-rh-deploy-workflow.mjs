@@ -194,8 +194,20 @@ async function testReleaseReadback(){
   await assert.rejects(()=>verifyAsset(exam,expected,run(redirect(target))),/redirect/);
   assert.deepEqual(calls,[ORIGIN+'/exam-ai/']);
  }
- assert.equal(RELEASE_ASSETS.length,34);assert.equal(new Set(RELEASE_ASSETS).size,34);
- console.log('正式资源读回契约：34 项固定资源、同域规范化、越域拒绝、字节错误、截断、MIME、nosniff、响应身份及重试模拟通过');
+ const toolbox='toolbox/index.html',toolboxModule='toolbox/toolbox.js';
+ const toolboxHtml=Buffer.from('<h1>通用工具箱</h1><script type="module" src="/toolbox/toolbox.js"></script>');
+ const moduleBytes=Buffer.from('export const loaded=true;');
+ calls.length=0;
+ assert.deepEqual(await verifyAsset(toolbox,toolboxHtml,run(response(toolboxHtml))),{file:toolbox,bytes:toolboxHtml.length});
+ assert.deepEqual(await verifyAsset(toolboxModule,moduleBytes,run(response(moduleBytes,{headers:{'content-type':'text/javascript'}}))),{file:toolboxModule,bytes:moduleBytes.length});
+ assert.deepEqual(calls,[ORIGIN+'/toolbox/',ORIGIN+'/toolbox/toolbox.js']);
+ await assert.rejects(()=>verifyAsset(toolbox,toolboxHtml,run(response(undefined,{status:404}))),/response/);
+ await assert.rejects(()=>verifyAsset(toolbox,toolboxHtml,run(redirect('/toolbox/index.html'))),/redirect/);
+ await assert.rejects(()=>verifyAsset(toolbox,toolboxHtml,run(response(Buffer.alloc(toolboxHtml.length,32)))),/bytes/);
+ await assert.rejects(()=>verifyAsset(toolboxModule,moduleBytes,run(response(toolboxHtml))),/content type/);
+ await assert.rejects(()=>verifyAsset(toolboxModule,moduleBytes,run(response(Buffer.alloc(moduleBytes.length,32),{headers:{'content-type':'text/javascript'}}))),/bytes/);
+ assert.equal(RELEASE_ASSETS.length,36);assert.equal(new Set(RELEASE_ASSETS).size,36);
+ console.log('正式资源读回契约：36 项固定资源（含百宝箱入口和脚本）、同域规范化、越域拒绝、字节错误、截断、MIME、nosniff、响应身份及重试模拟通过');
 }
 await testReleaseReadback();
 
