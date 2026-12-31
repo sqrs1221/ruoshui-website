@@ -2,6 +2,7 @@
 Never used by the actual distribution build or mounted in production.
 """
 from pathlib import Path
+import gzip
 import hashlib
 import json
 import os
@@ -72,11 +73,23 @@ def stage(target, engine, formats, sha, run):
     for name in names[:2]:
         stem=name.removesuffix(".fmt")
         worker=substitute(worker,"'&/texlive/texmf-dist/texmf-var/web2c/"+stem+"'","'&/rhmath-matching/"+Path(stem).name+"'")
+    raw=bounded(engine/"icu-rebuilt.wasm",64*1024*1024)
+    packed=gzip.compress(raw,compresslevel=6,mtime=0)
+    require(len(packed)<=25*1024*1024 and gzip.decompress(packed)==raw, "invalid candidate WASM pack")
+    wasm_transport={"pack":digest(packed),"raw":digest(raw)}
+    require(not (target/"icu-rebuilt.wasm").exists(), "refusing raw WASM in candidate output")
     copies={}
     for name in ("workbench.js","session.js"):
         source=(target/name).read_text()
         source=substitute(source,'wasmUrl: latexRuntimeOrigin + "/wasm/busytex.wasm"',
-                          'wasmUrl: new URL("/static/latex/icu-rebuilt.wasm", document.baseURI).href')
+                          'wasmUrl: new URL("/static/latex/icu-rebuilt.wasm.pack", document.baseURI).href')
+        start='async _loadWasm() {'
+        end='async _initWorker() {'
+        require(source.count(start)==1 and source.count(end)==1 and source.index(start)<source.index(end),"review changed SDK loader anchors")
+        pack_loader=(start+'\n'
+                    +'    this.wasmModule = await loadVerifiedCandidateWasm(this.wasmUrl, '+json.dumps(wasm_transport)+');\n'
+                    +'    this._log("Verified and compiled opaque packed WASM");\n  }\n  ')
+        source='import {loadVerifiedCandidateWasm} from "/static/latex/rh-siglum-packed-wasm.mjs";\n'+source[:source.index(start)]+pack_loader+source[source.index(end):]
         # Only replace the compiler constructor's options, not unrelated asset inventories.
         for field,old,new in (("workerUrl","worker.js","worker-matching.js"),("jsUrl","busytex.js","icu-rebuilt.js")):
             left=field+': '+('absolute(' if name=="session.js" else '')+'"/static/latex/'
@@ -92,13 +105,16 @@ def stage(target, engine, formats, sha, run):
     out.mkdir(exist_ok=False)
     for name in names[:2]:
         shutil.copyfile(formats/name,out/Path(name).name)
-    for name in ("icu-rebuilt.wasm","icu-rebuilt.js","icudt78l.dat"):
+    with (target/"icu-rebuilt.wasm.pack").open("xb") as f:
+        f.write(packed)
+    shutil.copyfile(Path(__file__).with_name("rh-siglum-packed-wasm.mjs"),target/"rh-siglum-packed-wasm.mjs")
+    for name in ("icu-rebuilt.js","icudt78l.dat"):
         shutil.copyfile(engine/name,target/name)
     (target/"worker-matching.js").write_text(worker)
     for name,src in copies.items():
         (target/name).write_text(src)
     print(json.dumps({"scope":"isolated workbench input only","releaseReady":False,"run":run,"checkout":sha,
-          "formatsForBrowser":identities,"luaFormat":"verified, not executed; SDK does not expose LuaLaTeX"}))
+          "formatsForBrowser":identities,"wasmTransport":wasm_transport,"luaFormat":"verified, not executed; SDK does not expose LuaLaTeX"}))
 
 
 if __name__=="__main__":

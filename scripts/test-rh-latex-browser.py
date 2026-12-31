@@ -7,8 +7,11 @@ parser.add_argument('--smoke', action='store_true', help='independent cold and e
 parser.add_argument('--handoff-only', action='store_true', help='only verify advanced ZIP transfer, no compiler execution')
 parser.add_argument('--handoff-output', type=pathlib.Path, help='new absolute directory for actual combined-book browser downloads')
 parser.add_argument('--handoff-input', type=pathlib.Path, help='actual independent workbench ZIPs for reverse acceptance')
+parser.add_argument('--require-packed-wasm', action='store_true', help='assert candidate-only packed WASM HTTP requests and reject raw fallback')
 parser.add_argument('--verify-matching-xdv', action='store_true', help='also compare the candidate’s real XDV source points with words in its actual two-page PDF')
 args=parser.parse_args()
+if args.require_packed_wasm and (args.handoff_only or args.modules_only):
+    parser.error("--require-packed-wasm requires actual compilation")
 if args.verify_matching_xdv and (args.smoke or args.handoff_only or args.modules_only):
     parser.error('--verify-matching-xdv runs the complete project suite; do not combine it with a narrower gate')
 if args.handoff_input and (not args.handoff_only or not args.handoff_input.is_absolute() or args.handoff_output):
@@ -21,9 +24,49 @@ if args.handoff_output:
     args.handoff_output.mkdir(mode=0o700)
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from functools import partial
+from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 ROOT = pathlib.Path(os.environ.get("RHMATH_LATEX_DIST", "dist-rh-latex")).resolve()
+transport_hits={"packed":0,"raw":0}
+raw_browser_requests=[]
+transport_lock=threading.Lock()
+if args.require_packed_wasm and (not (ROOT/"static/latex/icu-rebuilt.wasm.pack").is_file()
+        or (ROOT/"static/latex/icu-rebuilt.wasm").exists()):
+    parser.error("packed candidate required; raw fallback file must not exist")
+
+def track_packed_transport(context):
+    seen={"packed":0,"isolated":0}
+    if args.require_packed_wasm:
+        def on_request(request):
+            address=urlsplit(request.url)
+            if address.path.endswith(("/busytex.wasm","/icu-rebuilt.wasm")):
+                raw_browser_requests.append(request.url)
+            if address.path=="/static/latex/icu-rebuilt.wasm.pack" and address.netloc==urlsplit(url).netloc:
+                seen["packed"]+=1
+                if request.frame.url=="about:srcdoc":
+                    seen["isolated"]+=1
+        context.on("request",on_request)
+    return seen
+
+def assert_packed_transport():
+    if args.require_packed_wasm:
+        with transport_lock:
+            assert transport_hits["packed"]>0 and transport_hits["raw"]==0 and not raw_browser_requests, (transport_hits,raw_browser_requests)
+            print("PASS: real workbench used packed WASM only:",transport_hits,flush=True)
+
 class Handler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if args.require_packed_wasm:
+            resource=self.path.partition("?")[0]
+            with transport_lock:
+                if resource=="/static/latex/icu-rebuilt.wasm.pack":
+                    transport_hits["packed"]+=1
+                elif resource.endswith("/icu-rebuilt.wasm") or resource.endswith("/busytex.wasm"):
+                    transport_hits["raw"]+=1
+                    self.send_error(410,"Raw WASM is disabled in this candidate")
+                    return
+        super().do_GET()
+
     def end_headers(self):
         if self.path.split("?")[0] == "/latex.html":
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' https://packages.siglum.org; frame-src 'self' blob:; font-src 'self' data: blob:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -80,6 +123,7 @@ def smoke_matrix(browser):
     for label,isolated,engines in rows:
         print("START "+label,flush=True)
         context=browser.new_context(accept_downloads=True,service_workers="block")
+        seen=track_packed_transport(context)
         page=context.new_page()
         page.on("pageerror",lambda error:print("Page error: "+str(error)[:1000],flush=True))
         try:
@@ -200,6 +244,8 @@ def smoke_matrix(browser):
                     expect(page.locator("#unifiedBusytex")).not_to_be_checked()
                     expect(page.locator("#files li").filter(has_text="recovery-fixture.txt")).to_have_count(1)
                     print("PASS diagnostic: pdfLaTeX recovered after Xe failure in unchanged context; Xe release blocker retained",flush=True)
+            if args.require_packed_wasm:
+                assert seen["isolated" if isolated else "packed"]>0, (label,seen)
             if label+"/xelatex" not in failures:
                 print("PASS "+label,flush=True)
         except Exception as exc:
@@ -329,9 +375,11 @@ try:
             raise SystemExit(0)
         if args.smoke:
             smoke_matrix(browser)
+            assert_packed_transport()
             browser.close()
             raise SystemExit(0)
         page=browser.new_page(accept_downloads=True,viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+        track_packed_transport(page.context)
         page.on("dialog",lambda d:d.accept())
         page.goto(url,wait_until="domcontentloaded")
         expect(page.locator("#compile")).to_be_enabled(timeout=30000)
@@ -1609,6 +1657,7 @@ try:
         expect(page.locator("#status")).to_contain_text("编译失败")
         expect(page.locator("#pdfActions")).to_be_hidden()
         browser.close()
+    assert_packed_transport()
     print("RHMath real-browser pdfLaTeX, XeLaTeX, Chinese project, mobile pagination, persistence, ZIP and error acceptance passed.")
 finally:
     server.shutdown()

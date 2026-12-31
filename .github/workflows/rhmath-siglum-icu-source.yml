@@ -197,6 +197,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node --test scripts/test-rh-siglum-packed-wasm.mjs
           "$RUNNER_TEMP/probe-venv/bin/python" -B scripts/test-rh-siglum-gzip-transport.py --browser dist-rh-latex/static/latex | tee "$RUNNER_TEMP/rhmath-wasm-transport.json"
       - name: Strict differential policy regression
         run: python3 -B scripts/test-rh-siglum-icu-probe-policy.py
@@ -227,13 +228,13 @@ jobs:
           curl --proto '=https' --proto-redir '=https' --fail --location --retry 2 --max-time 180 --max-filesize 32000000 https://mirrors.ctan.org/obsolete/fonts/fandol.zip -o "$RUNNER_TEMP/candidate-fandol.zip"
           python3 -B scripts/stage-rh-siglum-candidate-fandol.py "$RUNNER_TEMP/candidate-fandol.zip" "$RUNNER_TEMP/matching-workbench/static/latex"
           export RHMATH_LATEX_DIST="$RUNNER_TEMP/matching-workbench"
-          "$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-latex-browser.py --smoke | tee "$RUNNER_TEMP/rhmath-matching-workbench.log"
+          "$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-latex-browser.py --smoke --require-packed-wasm | tee "$RUNNER_TEMP/rhmath-matching-workbench.log"
       - name: Verify matched workbench source/PDF coordinates and full project acceptance (not release)
         if: needs.matching-formats.result == 'success'
         run: |
           set -euo pipefail
           export RHMATH_LATEX_DIST="$RUNNER_TEMP/matching-workbench"
-          "$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-latex-browser.py --verify-matching-xdv | tee "$RUNNER_TEMP/rhmath-matching-project.log"
+          "$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-latex-browser.py --verify-matching-xdv --require-packed-wasm | tee "$RUNNER_TEMP/rhmath-matching-project.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

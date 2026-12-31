@@ -14,6 +14,8 @@ on:
       - 'scripts/rhmath_siglum_icu_probe_policy.py'
       - 'scripts/test-rh-siglum-icu-probe*'
       - 'scripts/test-rh-siglum-gzip-transport.py'
+      - 'scripts/rh-siglum-packed-wasm.mjs'
+      - 'scripts/test-rh-siglum-packed-wasm.mjs'
       - '.github/workflows/rhmath-siglum-icu-candidate.yml'
       - '.github/workflows/rhmath-siglum-icu-source.yml'
   pull_request:
@@ -27,6 +29,8 @@ on:
       - 'scripts/rhmath_siglum_icu_probe_policy.py'
       - 'scripts/test-rh-siglum-icu-probe*'
       - 'scripts/test-rh-siglum-gzip-transport.py'
+      - 'scripts/rh-siglum-packed-wasm.mjs'
+      - 'scripts/test-rh-siglum-packed-wasm.mjs'
       - '.github/workflows/rhmath-siglum-icu-candidate.yml'
       - '.github/workflows/rhmath-siglum-icu-source.yml'
 permissions:
