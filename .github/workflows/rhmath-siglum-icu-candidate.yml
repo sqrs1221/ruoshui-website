@@ -7,6 +7,7 @@ on:
     paths:
       - 'scripts/stage-rh-siglum-icu-candidate.py'
       - 'scripts/stage-rh-siglum-matching-workbench.py'
+      - 'scripts/stage-rh-siglum-candidate-fandol.py'
       - 'scripts/rhmath_matching_xdv.py'
       - 'scripts/test-rh-latex-browser.py'
       - 'scripts/patch-rh-siglum-icu-source.py'
@@ -18,6 +19,7 @@ on:
     paths:
       - 'scripts/stage-rh-siglum-icu-candidate.py'
       - 'scripts/stage-rh-siglum-matching-workbench.py'
+      - 'scripts/stage-rh-siglum-candidate-fandol.py'
       - 'scripts/rhmath_matching_xdv.py'
       - 'scripts/test-rh-latex-browser.py'
       - 'scripts/patch-rh-siglum-icu-source.py'
