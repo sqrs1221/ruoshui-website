@@ -225,7 +225,19 @@ jobs:
           set -euo pipefail
           node scripts/build-rh-latex.mjs "$RUNNER_TEMP/matching-workbench"
           python3 -B scripts/stage-rh-siglum-matching-workbench.py "$RUNNER_TEMP/matching-workbench/static/latex" dist-rh-latex/static/latex "$RUNNER_TEMP/same-run-formats"
-          curl --proto '=https' --proto-redir '=https' --fail --location --retry 2 --max-time 180 --max-filesize 32000000 https://mirrors.ctan.org/obsolete/fonts/fandol.zip -o "$RUNNER_TEMP/candidate-fandol.zip"
+          font_archive="$RUNNER_TEMP/candidate-fandol.zip"
+          font_sha=9dedbe62c740eb9c8234c601ab9537907d81044a7942bbfb1626b089bec83839
+          verified=false
+          for url in https://ctan.math.illinois.edu/obsolete/fonts/fandol.zip https://mirrors.ctan.org/obsolete/fonts/fandol.zip; do
+            if curl --proto '=https' --proto-redir '=https' --fail --location --retry 2 --max-time 180 --max-filesize 32000000 "$url" -o "$font_archive.part" &&
+               printf '%s  %s\n' "$font_sha" "$font_archive.part" | sha256sum -c -; then
+              mv "$font_archive.part" "$font_archive"
+              verified=true
+              break
+            fi
+            rm -f "$font_archive.part"
+          done
+          test "$verified" = true
           python3 -B scripts/stage-rh-siglum-candidate-fandol.py "$RUNNER_TEMP/candidate-fandol.zip" "$RUNNER_TEMP/matching-workbench/static/latex"
           export RHMATH_LATEX_DIST="$RUNNER_TEMP/matching-workbench"
           "$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-latex-browser.py --smoke --require-packed-wasm | tee "$RUNNER_TEMP/rhmath-matching-workbench.log"

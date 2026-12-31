@@ -1635,7 +1635,13 @@ try:
         expect(page.locator("#projectCheck")).to_be_enabled(timeout=30000)
         expect(page.locator("#projectNotes")).not_to_contain_text("未找到明确匹配")
         book=page.locator("#source").input_value()
-        compile_pdf(page,book,"pdflatex")
+        book_pdf=compile_pdf(page,book,"pdflatex")
+        book_pages=["".join(part.split()) for part in
+                    subprocess.check_output(["pdftotext",str(book_pdf),"-"],text=True).split("\f")]
+        assert "数学讲义" in book_pages[0],book_pages
+        assert any(all(s in part for s in ("Contents","预备知识","基本不等式","习题")) for part in book_pages),book_pages
+        assert any("Chapter1预备知识" in part and "基本不等式" in part for part in book_pages),book_pages
+        assert any("Chapter2习题" in part and "请证明式(1.1)。" in part for part in book_pages),book_pages
         page.locator("details").filter(has=page.locator("#checkpointName")).evaluate("(node) => node.open = true")
         page.locator("#checkpointName").fill("书稿验收副本")
         page.locator("#checkpointSave").click()
