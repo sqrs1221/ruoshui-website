@@ -437,3 +437,22 @@ const unique=await lookupCountry('1.0.0.3',async()=>query4);
 assert.equal(unique.status,'matched');assert.equal(unique.countryCode,'AU');assert.equal(unique.conflictingRanges,1);
 }
 console.log('2352 regional postal records, IPv4/IPv6 parsing, strict audit, query conflict isolation and local geolocation passed.');
+
+// Public input edge cases verified with independent expected results.
+assert.equal(await execute('length',['1e308','mi','mi']),'1e+308');
+assert.equal(await execute('length',['1e308','mi','km']),'1.609344e+308');
+assert.equal(JSON.parse(await execute('partition-plan',['0.3','0.1,0.2'])).remainingGiB,0);
+assert.equal(JSON.parse(await execute('partition-plan',['0.300000001','0.1,0.2'])).remainingGiB,1e-9);
+await assert.rejects(execute('partition-plan',['0.299999999','0.1,0.2']),/超过总容量/);
+assert.equal(JSON.parse(await execute('timestamp-inverse',['2000-02-29T01:02:03.004+08:00'])).milliseconds,951757323004);
+for(const invalid of ['1900-02-29T12:00:00Z','2025-02-29T12:00:00Z','2026-01-01T24:00:00Z','2026-01-01T00:00:00.1234Z','2026-01-01T00:00:00Z\n'])
+ await assert.rejects(execute('timestamp-inverse',[invalid]));
+await assert.rejects(execute('date-add',['0000-01-01','-1']),/四位年份/);
+await assert.rejects(execute('date-add',['9999-12-31','1']),/四位年份/);
+assert.equal(await execute('date-add',['9999-12-30','1']),'9999-12-31');
+const shrink=JSON.parse(await execute('json-diff',['[1,2,3,4]','[1]']));
+const arr=[1,2,3,4];
+for(const step of shrink){const index=Number(step.path.slice(1));assert.equal(step.op,'remove');assert.ok(index<arr.length);arr.splice(index,1)}
+assert.deepEqual(arr,[1]);
+assert.deepEqual(JSON.parse(await execute('json-diff',['[]','[1,2]'])),[{op:'add',path:'/0',value:1},{op:'add',path:'/1',value:2}]);
+console.log('日期边界、分区十进制精度、单位溢出与可执行 JSON 数组补丁回归通过。');

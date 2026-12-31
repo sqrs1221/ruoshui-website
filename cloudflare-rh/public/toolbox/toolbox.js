@@ -9,7 +9,11 @@ async function markdownPreview(g){
  const doc=new DOMParser().parseFromString(output.body,'text/html');
  $('markdownPreview').replaceChildren(...Array.from(doc.body.childNodes).map(n=>document.importNode(n,true)));
  $('markdownPreview').hidden=false;$('result').textContent=output.html;$('copy').disabled=false;$('download').disabled=false;$('status').textContent='完成（本机计算）';
- }catch(e){if(g===generation)$('status').textContent=String(e.message||e).slice(0,300)}
+ }catch(e){if(g===generation){
+ $('markdownPreview').hidden=true;$('markdownPreview').replaceChildren();
+ $('result').textContent='';$('copy').disabled=true;$('download').disabled=true;
+ $('status').textContent=String(e.message||e).slice(0,300)
+ }}
 }
 function scheduleMarkdown(){clearTimeout(markdownTimer);$('markdownPreview').hidden=true;$('markdownPreview').replaceChildren();if(active?.id==='markdown'){const g=generation;markdownTimer=setTimeout(()=>markdownPreview(g),200)}}
 
@@ -27,7 +31,14 @@ const $=id=>document.getElementById(id),node=(tag,t)=>{const el=document.createE
 let active=null,inputs=[],generation=0,urls=[],ocrController=null;
 function cancelOcr(){ocrController?.abort();ocrController=null}
 function clearFiles(){for(const url of urls)URL.revokeObjectURL(url);urls=[];$('files').replaceChildren()}
-window.addEventListener('pagehide',()=>{cancelOcr();clearFiles();if(active?.private)for(const input of inputs)if(input.type==='password')input.value='' });
+window.addEventListener('pagehide',()=>{
+ generation++;clearTimeout(markdownTimer);cancelOcr();regexCancel?.();clearFiles();
+ if(active?.private)for(const input of inputs)if(input.type==='password')input.value='';
+});
+window.addEventListener('pageshow',event=>{if(!event.persisted||!active)return;
+ $('run').disabled=false;$('status').textContent='';$('result').textContent='';
+ $('copy').disabled=true;$('download').disabled=true;scheduleMarkdown()
+});
 function markSelected(){for(const b of $('catalog').querySelectorAll('button[data-tool-id]'))b.setAttribute('aria-pressed',String(b.dataset.toolId===active?.id))}
 function list(){
  const rows=filterToolDirectory(ALL_TOOLS,$('query').value,$('category').value,labels);
@@ -42,7 +53,7 @@ function clearDirectorySearch(){$('query').value='';$('category').value='';list(
 $('clearDirectorySearch').onclick=clearDirectorySearch;
 $('query').onkeydown=e=>{if(e.key==='Escape'&&($('query').value||$('category').value)){e.preventDefault();clearDirectorySearch()}};
 for(const [value,label] of Object.entries(labels)){const o=node('option',label);o.value=value;$('category').append(o)}
-$('run').onclick=async()=>{if(!active)return;const g=++generation,id=active.id;$('run').disabled=true;$('copy').disabled=true;$('download').disabled=true;$('result').textContent='';try{clearFiles();if(active.private){
+$('run').onclick=async()=>{if(!active)return;const g=++generation,id=active.id;$('run').disabled=true;$('copy').disabled=true;$('download').disabled=true;$('result').textContent='';$('status').textContent='处理中…';try{clearFiles();if(active.private){
  const file=inputs[0].files[0],token=inputs[1].value,security=active.security,officeRender=active.officeRender,verifySignature=active.verifySignature,contractVerify=active.contractVerify,expectedFileSha=contractVerify?inputs[2].value:'',expectedCertificateSha=contractVerify?inputs[3].value:'',portrait=active.portrait,ownerPassword=security?inputs[2].value:undefined,userPassword=security?inputs[3]?.value:undefined;for(const input of inputs)if(input.type==='password')input.value='';
  if(!file)throw Error('请选择需要识别的文件');
  if(!/^[A-Za-z0-9_-]{32,128}$/.test(token))throw Error('请输入私有原生服务令牌（不是模型 API 密钥）');
@@ -61,6 +72,8 @@ $('run').onclick=async()=>{if(!active)return;const g=++generation,id=active.id;$
  $('status').textContent=isDoc?'完成（本机文档内容重排）':isPdf?'完成（本机PDF处理）':'完成（本机图像处理）';return;
 }
 const values=inputs.map(i=>i.value);const result=await (id==='regex'?regexRun(values):execute(id,values));if(g!==generation)return;$('result').textContent=result;$('status').textContent='完成（本机计算）';$('copy').disabled=false;$('download').disabled=false}catch(e){if(g===generation)$('status').textContent=String(e.message||e).slice(0,300)}finally{if(g===generation)$('run').disabled=false}};
-$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('result').textContent);$('status').textContent='已复制'}catch{$('status').textContent='剪贴板不可用，请手动选中结果复制'}};
+$('copy').onclick=async()=>{const g=generation;try{
+ await navigator.clipboard.writeText($('result').textContent);if(g===generation)$('status').textContent='已复制'
+ }catch{if(g===generation)$('status').textContent='剪贴板不可用，请手动选中结果复制'}};
 $('download').onclick=()=>{const url=URL.createObjectURL(new Blob([$('result').textContent],{type:active.id==='markdown'?'text/html;charset=utf-8':'text/plain;charset=utf-8'})),a=node('a');a.href=url;a.download=active.id+(active.id==='markdown'?'.html':active.id==='yaml-to-json'||active.verifySignature||active.documentFields||active.pdfSearch||active.id==='pronunciation-lookup'||active.geoIp||active.id==='postal-code-lookup'?'.json':active.id==='json-to-yaml'?'.yaml':active.private?'.md':'.txt');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 list();const selected=resolveToolDirectoryEntry(ALL_TOOLS,location.search);if(selected)select(selected);else if(new URLSearchParams(location.search).has('tool'))$('count').textContent+='；指定工具不存在或链接无效，请从目录选择。';
