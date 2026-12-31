@@ -34,3 +34,5 @@ python scripts/test-rhmath-toolbox-browser.py http://127.0.0.1:8000 --bundled
 录屏在无显示捕获能力或缺少许可时提供中文原因；无真实可选屏幕的无头环境未将录屏媒体输出记为通过。语音朗读仍仅使用设备的本地语音，未安装语音包时不回退云端。
 
 中文整书候选：在实际工作台重现默认 ctexbook 找不到 Fandol 后，CI 临时环境从 [CTAN Fandol 原包](https://ctan.org/pkg/fandol)逐件核验六款未改动字体，并保留原许可与说明。字体挂入内核虚拟字体目录，不注入用户工程附件。本地已用无手动字体附件的多文件 ctexbook 生成 PDF，并从 PDF 读回章节和公式引用标记；生产资源与完整试卷门禁仍需独立验收。
+
+WASM 发布体积诊断：32,287,337 字节的实际候选不可直接放入 Pages 的 25 MiB 单文件预算。固定 gzip 参数后，历史候选压缩至 12,713,001 字节；本地 Chromium 在正确的 Content-Encoding 和 MIME 下读回原始 SHA-256，并通过 WebAssembly.compileStreaming。缺少编码头或改动字节均拒绝。此证据只检验传输方案，不配置 Cloudflare、正式资产 URL 或生产开关。
