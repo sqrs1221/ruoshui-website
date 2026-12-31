@@ -4,6 +4,17 @@ const fail=m=>{throw Error(m)};
 const integer=(v,min,max)=>{if(!String(v??'').trim()||!Number.isInteger(Number(v))||Number(v)<min||Number(v)>max)fail('整数范围 '+min+' 至 '+max);return Number(v)};
 const number=(v,min,max)=>{if(!String(v??'').trim()||!Number.isFinite(Number(v))||Number(v)<min||Number(v)>max)fail('数值范围 '+min+' 至 '+max);return Number(v)};
 const tracksStop=s=>{for(const track of s?.getTracks()||[])track.stop()};
+export function screenCaptureError(error){
+ const messages={
+  NotSupportedError:'当前浏览器或运行环境无法录屏，请在支持屏幕共享的桌面浏览器中打开',
+  NotAllowedError:'未授权录屏，或已取消选择。请重新点击录屏并选择画面',
+  NotFoundError:'没有可录制的画面，请先打开要录制的窗口或标签页',
+  NotReadableError:'系统无法读取所选画面，请检查系统的屏幕录制权限',
+  InvalidStateError:'当前页面未获得焦点，请在此标签页内重新点击录屏',
+  AbortError:'录屏没有开始，请重新选择画面'
+ };
+ const name=error?.name;return Object.hasOwn(messages,name)?messages[name]:'录屏未能启动，请检查浏览器与系统的屏幕共享权限';
+}
 export async function captureScreen(values,{signal,stopSignal,progress=()=>{},capture=opts=>navigator.mediaDevices.getDisplayMedia(opts)}={}){
  const maxSeconds=integer(values[0],1,120),fps=integer(values[1],5,30);
  if(!navigator.mediaDevices?.getDisplayMedia||typeof MediaRecorder==='undefined')fail('需要支持录屏的安全上下文桌面浏览器');
@@ -11,7 +22,7 @@ export async function captureScreen(values,{signal,stopSignal,progress=()=>{},ca
  let stream;
  try{
   // Must run synchronously within the user click, before any awaited import in the UI.
-  stream=await capture({video:{frameRate:{ideal:fps,max:fps},width:{ideal:1280,max:1920},height:{ideal:720,max:1080}},audio:false});
+  try{stream=await capture({video:{frameRate:{ideal:fps,max:fps},width:{ideal:1280,max:1920},height:{ideal:720,max:1080}},audio:false})}catch(e){if(signal?.aborted)signal.throwIfAborted();if(stopSignal?.aborted)stopSignal.throwIfAborted();fail(screenCaptureError(e))}
   signal?.throwIfAborted();stopSignal?.throwIfAborted();
   const track=stream.getVideoTracks()[0];if(!track||track.readyState!=='live')fail('未选择可录制的画面');
   for(const audio of stream.getAudioTracks()){audio.stop();stream.removeTrack(audio)}

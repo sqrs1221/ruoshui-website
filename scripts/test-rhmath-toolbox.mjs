@@ -456,3 +456,9 @@ for(const step of shrink){const index=Number(step.path.slice(1));assert.equal(st
 assert.deepEqual(arr,[1]);
 assert.deepEqual(JSON.parse(await execute('json-diff',['[]','[1,2]'])),[{op:'add',path:'/0',value:1},{op:'add',path:'/1',value:2}]);
 console.log('日期边界、分区十进制精度、单位溢出与可执行 JSON 数组补丁回归通过。');
+
+import {screenCaptureError} from '../cloudflare-rh/public/toolbox/toolbox-video.js';
+assert.match(screenCaptureError(new DOMException('Not supported','NotSupportedError')),/支持屏幕共享的桌面浏览器/);
+assert.match(screenCaptureError(new DOMException('Permission denied','NotAllowedError')),/未授权录屏/);
+assert.match(screenCaptureError(new DOMException('Capture blocked','NotReadableError')),/屏幕录制权限/);
+assert.match(screenCaptureError({name:'toString'}),/录屏未能启动/);
