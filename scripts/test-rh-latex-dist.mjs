@@ -22,8 +22,8 @@ const expectedGeoIp=['dbip-country-ipv4-num.csv','dbip-country-ipv6-num.csv','DB
 assert.deepEqual(OCR_ASSETS,[
  'tesseract.esm.min.js','worker.min.js','worker.LICENSE.txt','tesseract.LICENSE.txt','tesseract-package.LICENSE.md','tesseract-core-lstm.wasm.js','core.LICENSE','eng.traineddata.gz','eng.README.md','chi_sim.traineddata.gz','chi_sim.README.md','opencc.mjs','opencc.LICENSE','pinyin.mjs','pinyin.LICENSE','yaml.mjs','yaml.LICENSE','jsqr.js','jsqr.LICENSE',...expectedGeoIp
 ]);
-// 原90个合成资产加3个 GeoIP 及3个 QR 资源；不从被测函数反推预期值。
-const expectedFixtureFiles=96;
+// 原90个合成资产加3个 GeoIP 、3个 QR 资源及 Pages _headers；不从被测函数反推预期值。
+const expectedFixtureFiles=97;
 const root=await mkdtemp(join(tmpdir(),'rh-latex-dist-'));
 try{
  const put=async(p,body)=>{await mkdir(dirname(join(root,p)),{recursive:true});await writeFile(join(root,p),body)};
@@ -45,6 +45,12 @@ try{
   manifest.assets[name]={bytes:Buffer.byteLength(body),sha256:createHash('sha256').update(body).digest('hex')};
  }
  await put('static/latex/runtime-status.json',JSON.stringify(manifest));
+ const headerRules=n=>Array.from({length:n},(_,i)=>'/case-'+i+'\n  X-Content-Type-Options: nosniff').join('\n');
+ await put('_headers',headerRules(100));
+ assert.equal((await verifyLatexDist(root)).files,expectedFixtureFiles);
+ await put('_headers',headerRules(101));
+ await assert.rejects(verifyLatexDist(root),/Pages _headers budget: 101/);
+ await put('_headers',"/*\n  X-Content-Type-Options: nosniff\n");
  assert.equal((await verifyLatexDist(root)).files,expectedFixtureFiles);
  // A pinned manifest can omit an upstream WASM digest (explicit null), or supply a lowercase digest.
  await put('static/latex/runtime-status.json',JSON.stringify({...manifest,upstreamWasmSha256:'b'.repeat(64)}));

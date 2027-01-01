@@ -347,6 +347,12 @@ jobs:
           export RHMATH_LATEX_DIST="$RUNNER_TEMP/candidate-site"
           "$RUNNER_TEMP/replay-venv/bin/python" -B -u scripts/test-rh-siglum-replayed-sdk.py
           python3 -B scripts/rh-siglum-preview-replay.py verify-site
+      - name: Rehearse the complete candidate's Pages HTTP routes without cloud credentials
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/rh-pages-cli" --no-audit --no-fund wrangler@4.177.0
+          node scripts/test-rh-siglum-pages-readback.mjs "$RUNNER_TEMP/candidate-site" "$RUNNER_TEMP/rh-pages-cli/node_modules/.bin/wrangler"
+          python3 -B scripts/rh-siglum-preview-replay.py verify-site
       - name: Record preview artifact ID only after all candidate tests succeed
         id: replay_evidence
         env:
