@@ -239,6 +239,8 @@ jobs:
           done
           test "$verified" = true
           python3 -B scripts/stage-rh-siglum-candidate-fandol.py "$RUNNER_TEMP/candidate-fandol.zip" "$RUNNER_TEMP/matching-workbench/static/latex"
+          python3 -B scripts/rh-siglum-preview-receipt.py --self-test
+          python3 -B scripts/rh-siglum-preview-receipt.py snapshot
           export RHMATH_LATEX_DIST="$RUNNER_TEMP/matching-workbench"
           "$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-latex-browser.py --smoke --require-packed-wasm | tee "$RUNNER_TEMP/rhmath-matching-workbench.log"
       - name: Verify matched workbench source/PDF coordinates and full project acceptance (not release)
@@ -247,6 +249,21 @@ jobs:
           set -euo pipefail
           export RHMATH_LATEX_DIST="$RUNNER_TEMP/matching-workbench"
           "$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-latex-browser.py --verify-matching-xdv --require-packed-wasm | tee "$RUNNER_TEMP/rhmath-matching-project.log"
+      - name: Seal the exact browser-tested preview (not production)
+        if: needs.matching-formats.result == 'success'
+        run: |
+          set -euo pipefail
+          python3 -B scripts/rh-siglum-preview-receipt.py seal
+          python3 -B scripts/rh-siglum-preview-receipt.py verify
+      - uses: actions/upload-artifact@v4
+        if: needs.matching-formats.result == 'success'
+        with:
+          name: siglum-verified-workbench-preview-not-release
+          path: |
+            ${{ runner.temp }}/matching-workbench/
+            ${{ runner.temp }}/rhmath-verified-preview.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:
