@@ -321,7 +321,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y poppler-utils
+          sudo apt-get install -y poppler-utils ffmpeg
+          ffmpeg -hide_banner -encoders | awk '$2 == "libvpx" { found = 1 } END { exit !found }'
           python3 -m venv "$RUNNER_TEMP/replay-venv"
           "$RUNNER_TEMP/replay-venv/bin/pip" install playwright==1.56.0
           "$RUNNER_TEMP/replay-venv/bin/playwright" install --with-deps chromium
