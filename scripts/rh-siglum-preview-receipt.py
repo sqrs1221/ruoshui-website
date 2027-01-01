@@ -52,7 +52,7 @@ def file_identity(path, maximum=25 * MIB):
     return {"bytes": length, "sha256": digest.hexdigest()}
 
 
-def inventory(root):
+def inventory(root, required=CORE):
     require(stat.S_ISDIR(root.lstat().st_mode), "invalid preview directory")
     assets = {}
     total = 0
@@ -71,7 +71,7 @@ def inventory(root):
             total += meta["bytes"]
             assets[name] = meta
             require(total <= MAX_TOTAL and len(assets) <= MAX_FILES, "preview inventory exceeds bounds")
-    require(CORE <= assets.keys(), "missing candidate asset(s): " + ", ".join(sorted(CORE - assets.keys())))
+    require(required <= assets.keys(), "missing candidate asset(s): " + ", ".join(sorted(required - assets.keys())))
     return {"files": dict(sorted(assets.items())), "bytes": total}
 
 
@@ -170,6 +170,15 @@ def self_test():
     print("PASS preview receipt: exact stage inputs, drift, cross-attempt, symlink, raw WASM, browser evidence and non-release scope")
 
 
+def workflow_identity():
+    run = dict(zip(("checkout", "id", "attempt"), (os.environ[k] for k in (
+        "GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"
+    ))))
+    require(re.fullmatch(r"[a-f0-9]{40}", run["checkout"])
+            and all(re.fullmatch(r"[1-9][0-9]{0,19}", run[k]) for k in ("id", "attempt")), "invalid workflow identity")
+    return run
+
+
 def main():
     if sys.argv[1:] == ["--self-test"]:
         self_test()
@@ -177,11 +186,7 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in {"snapshot", "seal", "verify"}:
         raise SystemExit("expected snapshot, seal or verify")
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-    run = dict(zip(("checkout", "id", "attempt"), (os.environ[k] for k in (
-        "GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"
-    ))))
-    require(re.fullmatch(r"[a-f0-9]{40}", run["checkout"])
-            and all(re.fullmatch(r"[1-9][0-9]{0,19}", run[k]) for k in ("id", "attempt")), "invalid workflow identity")
+    run = workflow_identity()
     root = temp / "matching-workbench"
     stamp_file = temp / "rhmath-preview-input.json"
     if sys.argv[1] == "snapshot":

@@ -2,6 +2,10 @@ name: RHMath Siglum source-level ICU repair
 on:
   workflow_dispatch:
   workflow_call:
+    outputs:
+      replayed_preview_artifact_id:
+        description: ID of the current-run non-production preview, after independent browser replay
+        value: ${{ jobs.replay.outputs.verified_artifact_id }}
 permissions:
   contents: read
 jobs:
@@ -162,6 +166,8 @@ jobs:
     if: ${{ !cancelled() && needs.rebuild.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    outputs:
+      preview_artifact_id: ${{ steps.verified_preview.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -224,6 +230,8 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/build-rh-latex.mjs "$RUNNER_TEMP/matching-workbench"
+          python3 -B scripts/rh-siglum-preview-replay.py --self-test
+          python3 -B scripts/rh-siglum-preview-replay.py capture
           python3 -B scripts/stage-rh-siglum-matching-workbench.py "$RUNNER_TEMP/matching-workbench/static/latex" dist-rh-latex/static/latex "$RUNNER_TEMP/same-run-formats"
           font_archive="$RUNNER_TEMP/candidate-fandol.zip"
           font_sha=9dedbe62c740eb9c8234c601ab9537907d81044a7942bbfb1626b089bec83839
@@ -256,12 +264,14 @@ jobs:
           python3 -B scripts/rh-siglum-preview-receipt.py seal
           python3 -B scripts/rh-siglum-preview-receipt.py verify
       - uses: actions/upload-artifact@v4
+        id: verified_preview
         if: needs.matching-formats.result == 'success'
         with:
           name: siglum-verified-workbench-preview-not-release
           path: |
             ${{ runner.temp }}/matching-workbench/
             ${{ runner.temp }}/rhmath-verified-preview.json
+            ${{ runner.temp }}/rhmath-preview-base.json
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
@@ -275,3 +285,50 @@ jobs:
             ${{ runner.temp }}/rhmath-wasm-transport.json
           if-no-files-found: error
           retention-days: 14
+  replay:
+    needs: differential
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      verified_artifact_id: ${{ steps.replay_evidence.outputs.artifact_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Require the exact artifact from this run
+        env:
+          PREVIEW_ARTIFACT: ${{ needs.differential.outputs.preview_artifact_id }}
+        run: '[[ "$PREVIEW_ARTIFACT" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.differential.outputs.preview_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/downloaded-preview
+      - run: pnpm install --frozen-lockfile
+      - name: Apply the tested payload to an independent workbench build
+        run: |
+          set -euo pipefail
+          node scripts/build-rh-latex.mjs "$RUNNER_TEMP/fresh-workbench"
+          python3 -B scripts/rh-siglum-preview-replay.py replay
+      - name: Check both compilers from the replayed workbench in Chromium
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
+          python3 -m venv "$RUNNER_TEMP/replay-venv"
+          "$RUNNER_TEMP/replay-venv/bin/pip" install playwright==1.56.0
+          "$RUNNER_TEMP/replay-venv/bin/playwright" install --with-deps chromium
+          export RHMATH_LATEX_DIST="$RUNNER_TEMP/replayed-workbench"
+          "$RUNNER_TEMP/replay-venv/bin/python" -u scripts/test-rh-latex-browser.py --smoke --require-packed-wasm
+          python3 -B scripts/rh-siglum-preview-replay.py verify
+      - name: Record preview artifact ID only after browser replay succeeds
+        id: replay_evidence
+        env:
+          PREVIEW_ARTIFACT: ${{ needs.differential.outputs.preview_artifact_id }}
+        run: 'printf "artifact_id=%s\n" "$PREVIEW_ARTIFACT" >> "$GITHUB_OUTPUT"'
