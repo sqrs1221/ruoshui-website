@@ -341,7 +341,13 @@ jobs:
           "$RUNNER_TEMP/replay-venv/bin/python" -u scripts/test-rh-latex-browser.py --modules-only
           "$RUNNER_TEMP/replay-venv/bin/python" -u scripts/test-rh-latex-browser.py --verify-matching-xdv --require-packed-wasm
           python3 -B scripts/rh-siglum-preview-replay.py verify-site
-      - name: Record preview artifact ID only after workbench and full-site tests succeed
+      - name: Run the canonical SDK fixtures on the exact replayed site assets
+        run: |
+          set -euo pipefail
+          export RHMATH_LATEX_DIST="$RUNNER_TEMP/candidate-site"
+          "$RUNNER_TEMP/replay-venv/bin/python" -B -u scripts/test-rh-siglum-replayed-sdk.py
+          python3 -B scripts/rh-siglum-preview-replay.py verify-site
+      - name: Record preview artifact ID only after all candidate tests succeed
         id: replay_evidence
         env:
           PREVIEW_ARTIFACT: ${{ needs.differential.outputs.preview_artifact_id }}
