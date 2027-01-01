@@ -910,15 +910,19 @@ try:
                 toolbox.locator('#query').fill(title);toolbox.get_by_role('button',name=title,exact=True).click()
                 toolbox.locator('#run').click();expect(toolbox.locator('#status')).to_contain_text('本机图像处理')
                 expect(toolbox.locator('#files a')).to_have_count(1)
-            toolbox.locator('#query').fill('二维码扫描');toolbox.get_by_role('button',name='二维码扫描（浏览器接口）',exact=True).click()
+            toolbox.locator('#query').fill('二维码扫描');toolbox.get_by_role('button',name='二维码扫描（本机）',exact=True).click()
             toolbox.locator('#fields input[type=file]').set_input_files({'name':'qr.png','mimeType':'image/png','buffer':qr})
-            supported=toolbox.evaluate("async()=>typeof BarcodeDetector!=='undefined'&&(await BarcodeDetector.getSupportedFormats()).includes('qr_code')")
             toolbox.locator('#run').click()
-            if supported:
-                expect(toolbox.locator('#status')).to_contain_text('本机图像处理')
-                with toolbox.expect_download() as saved:toolbox.locator('#files a').click()
-                assert json.loads(pathlib.Path(saved.value.path()).read_text())==['AAAAA']
-            else:expect(toolbox.locator('#status')).to_contain_text('没有二维码识别接口')
+            expect(toolbox.locator('#status')).to_contain_text('本机图像处理')
+            with toolbox.expect_download() as saved:toolbox.locator('#files a').click()
+            assert json.loads(pathlib.Path(saved.value.path()).read_text())==['AAAAA']
+            toolbox.evaluate("Object.defineProperty(window,'BarcodeDetector',{value:undefined,configurable:true})")
+            with toolbox.expect_event('worker', predicate=lambda worker: worker.url == url.replace('/latex.html','/toolbox/toolbox-qr-worker.js')):
+                toolbox.locator('#run').click()
+            expect(toolbox.locator('#status')).to_contain_text('本机图像处理')
+            with toolbox.expect_download() as saved:toolbox.locator('#files a').click()
+            assert json.loads(pathlib.Path(saved.value.path()).read_text())==['AAAAA']
+            print("PASS QR default and forced local worker decoded the same PNG",flush=True)
             blue=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',6,6,8,2,0,0,0))+chunk(b'IDAT',zlib.compress((b'\0'+b'\0\0\xff'*6)*6))+chunk(b'IEND',b'')
             toolbox.locator('#query').fill('GIF 合成');toolbox.get_by_role('button',name='GIF 合成（多图）',exact=True).click()
             toolbox.locator('#fields input[type=file]').set_input_files([{'name':'red.png','mimeType':'image/png','buffer':png},{'name':'blue.png','mimeType':'image/png','buffer':blue}])
