@@ -418,7 +418,8 @@ try:
             print("PASS real browser independent pages and missing-review isolation",flush=True)
             toolbox=browser.new_page(accept_downloads=True,viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
             errors=[];toolbox.on("pageerror",lambda error:errors.append(str(error)))
-            toolbox.goto(url.replace('/latex.html','/toolbox/index.html'),wait_until="domcontentloaded")
+            response=toolbox.goto(url.replace('/latex.html','/toolbox/'),wait_until="domcontentloaded")
+            assert response and response.ok, 'canonical toolbox route did not load'
             try:
                 expect(toolbox.locator('#count')).to_have_text('171 项本地工具 + 18 项私有服务工具')
             except AssertionError as e:
