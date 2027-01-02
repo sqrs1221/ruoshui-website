@@ -291,6 +291,7 @@ jobs:
     timeout-minutes: 125
     outputs:
       verified_artifact_id: ${{ steps.replay_evidence.outputs.artifact_id }}
+      pages_handoff_id: ${{ steps.pages_handoff.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -373,8 +374,49 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/rh-pages-cli" --no-audit --no-fund wrangler@4.177.0
           node scripts/test-rh-siglum-pages-readback.mjs "$RUNNER_TEMP/candidate-site" "$RUNNER_TEMP/rh-pages-cli/node_modules/.bin/wrangler"
           python3 -B scripts/rh-siglum-preview-replay.py verify-site
+      - name: Seal the exact tested Pages tree for transfer (not release)
+        run: python3 -B scripts/rh-siglum-pages-handoff.py seal
+      - name: Preserve full verified Pages rehearsal (not release)
+        id: pages_handoff
+        uses: actions/upload-artifact@v4
+        with:
+          name: siglum-pages-handoff-not-release-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate-site/
+            ${{ runner.temp }}/rhmath-pages-handoff.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
       - name: Record preview artifact ID only after all candidate tests succeed
         id: replay_evidence
         env:
           PREVIEW_ARTIFACT: ${{ needs.differential.outputs.preview_artifact_id }}
         run: 'printf "artifact_id=%s\n" "$PREVIEW_ARTIFACT" >> "$GITHUB_OUTPUT"'
+
+  pages-handoff-readback:
+    needs: replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Require the exact same-run Pages artifact ID
+        env:
+          HANDOFF_ID: ${{ needs.replay.outputs.pages_handoff_id }}
+        run: '[[ "$HANDOFF_ID" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.replay.outputs.pages_handoff_id }}
+          path: ${{ runner.temp }}/pages-handoff
+      - name: Verify transfer, rehearse actual Pages HTTP, and verify the complete tree again
+        run: |
+          set -euo pipefail
+          python3 -B scripts/test-rh-siglum-pages-handoff.py
+          python3 -B scripts/rh-siglum-pages-handoff.py verify "$RUNNER_TEMP/pages-handoff"
+          npm install --prefix "$RUNNER_TEMP/rh-pages-cli" --no-audit --no-fund wrangler@4.177.0
+          node scripts/test-rh-siglum-pages-readback.mjs "$RUNNER_TEMP/pages-handoff/candidate-site" "$RUNNER_TEMP/rh-pages-cli/node_modules/.bin/wrangler"
+          python3 -B scripts/rh-siglum-pages-handoff.py verify "$RUNNER_TEMP/pages-handoff"
