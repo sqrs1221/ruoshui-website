@@ -11,7 +11,7 @@ import zipfile
 from io import BytesIO
 from playwright.sync_api import sync_playwright, expect
 
-ROOT=Path('dist-rh-latex').resolve()
+ROOT=Path(os.environ.get('RHMATH_LATEX_DIST','dist-rh-latex')).resolve()
 assert (ROOT/'exam-ai/index.html').is_file()
 assert (ROOT/'static/latex/ai-exam.js').is_file()
 csp=next(l.strip().split(': ',1)[1] for l in (ROOT/'_headers').read_text().split('/exam-ai/*',1)[1].splitlines() if l.strip().startswith('Content-Security-Policy:'))

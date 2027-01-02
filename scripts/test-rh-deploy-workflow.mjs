@@ -407,6 +407,18 @@ jobs:
     assert.match(caller,/^  formal-rehearsal:\n    needs: differential\n(?:    #[^\n]*\n)*    uses: \.\/\.github\/workflows\/rhmath-main-latex-acceptance\.yml\n    with:\n      matched_preview_artifact_id: \$\{\{ needs\.differential\.outputs\.replayed_preview_artifact_id \|\| 'missing' \}\}$/m);
     assert.doesNotMatch(caller,/secrets\s*:|CLOUDFLARE_API_TOKEN|continue-on-error:\s*true/);
   }
+  function verifyBrowserPreviewRoots(workflow){
+    const browser=workflow.split('\n  browser:\n')[1].split('\n  sdk-font-differential:')[0];
+    const path="          RHMATH_LATEX_DIST: "+'$'+"{{ inputs.matched_preview_artifact_id != '' && format('{0}/replayed-workbench', runner.temp) || 'dist-rh-latex' }}";
+    for(const script of ['test-rh-latex-xz-browser.py','test-rhmath-platform-project-browser.py','test-rhmath-ai-exam-browser.py']){
+      const steps=browser.split(/\n      - /).filter(step=>step.includes('/scripts/'+script)||step.includes(' scripts/'+script));
+      assert.equal(steps.length,1,script);
+      assert.ok(steps[0].split('\n').includes(path),script+' must test the same replay root or use the default dist');
+    }
+  }
+  verifyBrowserPreviewRoots(acceptance);
+  const xzStep=acceptance.indexOf('      - name: Real same-origin XZ');
+  assert.throws(()=>verifyBrowserPreviewRoots(acceptance.slice(0,xzStep)+acceptance.slice(xzStep).replace('/replayed-workbench','/fresh-workbench')));
   const matchedCaller=await readFile(resolve('.github/workflows/rhmath-siglum-icu-candidate.yml'),'utf8');
   verifyMatchedRehearsal(acceptance,matchedCaller);
   const candidateTransfer=await readFile(resolve('.github/workflows/rhmath-siglum-icu-source.yml'),'utf8');

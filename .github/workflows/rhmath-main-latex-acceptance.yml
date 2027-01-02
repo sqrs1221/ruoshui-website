@@ -366,11 +366,14 @@ jobs:
           /tmp/rhmath-latex-e2e/bin/python -u scripts/test-sculta-browser.py dist-sculta
       - name: Real same-origin XZ WASM decompression under strict CSP
         if: ${{ !cancelled() && steps.install_browser.outcome == 'success' }}
+        env:
+          RHMATH_LATEX_DIST: ${{ inputs.matched_preview_artifact_id != '' && format('{0}/replayed-workbench', runner.temp) || 'dist-rh-latex' }}
         run: /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-xz-browser.py
       - name: Shared project local browser acceptance (no production credentials)
         id: shared_project
         if: ${{ !cancelled() && steps.install_browser.outcome == 'success' }}
         env:
+          RHMATH_LATEX_DIST: ${{ inputs.matched_preview_artifact_id != '' && format('{0}/replayed-workbench', runner.temp) || 'dist-rh-latex' }}
           RHMATH_PUBLICATION_REFERENCE_OUTPUT: ${{ runner.temp }}/rhmath-publication-reference
         run: /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rhmath-platform-project-browser.py
       - name: Seal browser evidence to current checkout, run and attempt
@@ -391,6 +394,7 @@ jobs:
       - name: AI exam browser fixture acceptance (no production credentials)
         if: ${{ !cancelled() && steps.install_browser.outcome == 'success' }}
         env:
+          RHMATH_LATEX_DIST: ${{ inputs.matched_preview_artifact_id != '' && format('{0}/replayed-workbench', runner.temp) || 'dist-rh-latex' }}
           RHMATH_PUBLICATION_REFERENCE_INPUT: ${{ runner.temp }}/rhmath-publication-reference
         run: /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rhmath-ai-exam-browser.py
       - name: Real browser module isolation and independent tools

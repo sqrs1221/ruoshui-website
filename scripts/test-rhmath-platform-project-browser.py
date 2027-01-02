@@ -21,7 +21,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         super().end_headers()
 
-root = Path(__file__).resolve().parents[1] / "dist-rh-latex"
+default_root = Path(__file__).resolve().parents[1] / "dist-rh-latex"
+root = Path(os.environ.get("RHMATH_LATEX_DIST", default_root)).resolve()
 assert (root / "static/latex/math-worker.js").is_file() and (root / "static/latex/research-worker.js").is_file()
 server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(root)))
 Thread(target=server.serve_forever, daemon=True).start()
