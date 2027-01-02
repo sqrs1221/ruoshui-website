@@ -435,6 +435,22 @@ jobs:
   }
   directExactArtifact(acceptance,'inputs.matched_preview_artifact_id','downloaded-preview',2);
   directExactArtifact(candidateTransfer,'needs.replay.outputs.pages_handoff_id','pages-handoff',1);
+  const verifiedPagesSelector='needs.differential.outputs.verified_pages_artifact_id';
+  const formalPreviewSelector='needs.differential.outputs.replayed_preview_artifact_id';
+  assert.match(candidateTransfer,/verified_pages_artifact_id:[\s\S]+?value: \$\{\{ jobs\.pages-handoff-readback\.outputs\.artifact_id \}\}/);
+  assert.match(candidateTransfer,/pages-handoff-readback:\n    needs: replay\n    outputs:\n      artifact_id: \$\{\{ steps\.pages_evidence\.outputs\.artifact_id \}\}/);
+  function reconcileEvidence(workflow){
+    const [,job]=workflow.split('\n  reconcile-candidate-evidence:\n');
+    assert.ok(job);
+    assert.match(job,/^    needs: \[differential, formal-rehearsal\]$/m);
+    assert.match(job,/rh-siglum-pages-handoff\.py verify-pair "\$RUNNER_TEMP\/formal-preview" "\$RUNNER_TEMP\/pages-handoff"$/m);
+    assert.doesNotMatch(job,/secrets\.|deploy|continue-on-error|always\(/);
+    directExactArtifact(job,verifiedPagesSelector,'pages-handoff',1);
+    directExactArtifact(job,formalPreviewSelector,'formal-preview',1);
+  }
+  reconcileEvidence(matchedCaller);
+  assert.throws(()=>reconcileEvidence(matchedCaller.replace('needs: [differential, formal-rehearsal]','needs: differential')));
+  assert.throws(()=>reconcileEvidence(matchedCaller.replace('artifact-ids: '+'$'+'{{ '+verifiedPagesSelector+' }}','name: old-pages-artifact')));
   assert.throws(()=>directExactArtifact(acceptance.replace('merge-multiple: true','merge-multiple: false'),'inputs.matched_preview_artifact_id','downloaded-preview',2));
   assert.throws(()=>directExactArtifact(candidateTransfer.replace('path: '+'$'+'{{ runner.temp }}/pages-handoff','pattern: *'),'needs.replay.outputs.pages_handoff_id','pages-handoff',1));
   assert.throws(()=>verifyMatchedRehearsal(acceptance.replace("default: ''","default: 'latest'"),matchedCaller));

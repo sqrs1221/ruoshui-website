@@ -6,6 +6,9 @@ on:
       replayed_preview_artifact_id:
         description: ID of the current-run non-production preview, after independent browser replay
         value: ${{ jobs.replay.outputs.verified_artifact_id }}
+      verified_pages_artifact_id:
+        description: ID of the current-run Pages artifact, usable only after successful independent readback
+        value: ${{ jobs.pages-handoff-readback.outputs.artifact_id }}
 permissions:
   contents: read
 jobs:
@@ -395,6 +398,8 @@ jobs:
 
   pages-handoff-readback:
     needs: replay
+    outputs:
+      artifact_id: ${{ steps.pages_evidence.outputs.artifact_id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -422,3 +427,8 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/rh-pages-cli" --no-audit --no-fund wrangler@4.177.0
           node scripts/test-rh-siglum-pages-readback.mjs "$RUNNER_TEMP/pages-handoff/candidate-site" "$RUNNER_TEMP/rh-pages-cli/node_modules/.bin/wrangler"
           python3 -B scripts/rh-siglum-pages-handoff.py verify "$RUNNER_TEMP/pages-handoff"
+      - name: Record the independently reverified Pages artifact ID
+        id: pages_evidence
+        env:
+          HANDOFF_ID: ${{ needs.replay.outputs.pages_handoff_id }}
+        run: 'printf "artifact_id=%s\n" "$HANDOFF_ID" >> "$GITHUB_OUTPUT"'

@@ -56,6 +56,54 @@ class Contract(unittest.TestCase):
         self.source.rmdir()
         self.assertEqual(handoff.verify(self.root, RUN)[0], count)
 
+    def setup_pair(self):
+        work = self.source / "matching-workbench"
+        for name in handoff.receipt.CORE:
+            for root in (work, self.site):
+                p = root / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(name)
+        report = handoff.receipt.record_stamp(work, RUN)
+        report.update(kind="rhmath-verified-preview-v1", scope="browser-verified preview only",
+                      releaseReady=False, tests={stage: {"bytes": 1, "sha256": "a" * 64}
+                                                for stage in handoff.receipt.STAGES})
+        (self.source / handoff.replay.TESTED_FILE).write_text(json.dumps(report))
+        (self.source / handoff.replay.BASE_FILE).write_text("{}")
+        # Transfer roots are siblings, as they are in the verification job.
+        pages = self.root / "pages"
+        pages.mkdir()
+        self.site.rename(pages / handoff.SITE)
+        self.site = pages / handoff.SITE
+        self.path.unlink()
+        self.path = pages / handoff.HANDOFF
+        self.record["files"] = handoff.replay.site_files(self.site)
+        self.write()
+        return pages
+
+    def test_pair_checks_full_pages_and_workbench_overlap(self):
+        pages = self.setup_pair()
+        overlap, count, _ = handoff.verify_pair(self.source, pages, RUN)
+        self.assertEqual(overlap, len(handoff.receipt.CORE))
+        self.assertEqual(count, len(self.record["files"]))
+        self.assertGreater(count, overlap)
+
+    def test_two_separately_valid_receipts_cannot_disagree(self):
+        pages = self.setup_pair()
+        (self.site / "static/latex/icu-rebuilt.wasm.pack").write_text("different engine")
+        self.record["files"] = handoff.replay.site_files(self.site)
+        self.write()
+        handoff.verify(pages, RUN)
+        with self.assertRaisesRegex(ValueError, "differs from Pages"):
+            handoff.verify_pair(self.source, pages, RUN)
+
+    def test_pair_rejects_pages_from_a_different_attempt(self):
+        pages = self.setup_pair()
+        self.record["run"] = {**RUN, "attempt": "2"}
+        self.write()
+        handoff.verify(pages, self.record["run"])
+        with self.assertRaisesRegex(ValueError, "identity"):
+            handoff.verify_pair(self.source, pages, RUN)
+
     def test_wrong_root_layout(self):
         with self.assertRaisesRegex(ValueError, "layout"):
             handoff.verify(self.root, RUN)

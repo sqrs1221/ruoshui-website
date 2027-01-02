@@ -81,3 +81,32 @@ jobs:
     uses: ./.github/workflows/rhmath-main-latex-acceptance.yml
     with:
       matched_preview_artifact_id: ${{ needs.differential.outputs.replayed_preview_artifact_id || 'missing' }}
+  reconcile-candidate-evidence:
+    # A green rehearsal and a green Pages readback must cover the same bytes.
+    needs: [differential, formal-rehearsal]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require two distinct exact same-run artifact IDs
+        env:
+          WORKBENCH_ID: ${{ needs.differential.outputs.replayed_preview_artifact_id }}
+          PAGES_ID: ${{ needs.differential.outputs.verified_pages_artifact_id }}
+        run: '[[ "$WORKBENCH_ID" =~ ^[1-9][0-9]*$ && "$PAGES_ID" =~ ^[1-9][0-9]*$ && "$WORKBENCH_ID" != "$PAGES_ID" ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.differential.outputs.replayed_preview_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/formal-preview
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.differential.outputs.verified_pages_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/pages-handoff
+      - name: Verify the two receipts and compare the actual tested bytes (not release)
+        run: |
+          set -euo pipefail
+          python3 -B scripts/test-rh-siglum-pages-handoff.py
+          python3 -B scripts/rh-siglum-pages-handoff.py verify-pair "$RUNNER_TEMP/formal-preview" "$RUNNER_TEMP/pages-handoff"

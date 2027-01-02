@@ -97,11 +97,31 @@ def seal(temp, run):
     return count, size
 
 
-def verify(root, run):
+def verified_pages(root, run):
     receipt.require(stat.S_ISDIR(root.lstat().st_mode), "invalid handoff root")
     receipt.require({p.name for p in root.iterdir()} == {HANDOFF, SITE}, "unexpected handoff layout")
     files, size = validate(read(root, HANDOFF), run, sealed=True)
-    return verify_tree(root / SITE, files, size), size
+    return files, verify_tree(root / SITE, files, size), size
+
+
+def verify(root, run):
+    _, count, size = verified_pages(root, run)
+    return count, size
+
+
+def verify_pair(preview_root, pages_root, run):
+    """Join the independently completed formal and Pages checks, with no release claim."""
+    receipt.require(stat.S_ISDIR(preview_root.lstat().st_mode), "invalid preview handoff root")
+    receipt.require({p.name for p in preview_root.iterdir()} ==
+                    {"matching-workbench", replay.BASE_FILE, replay.TESTED_FILE},
+                    "unexpected preview handoff layout")
+    preview = receipt.verify_preview(preview_root / "matching-workbench",
+                                     read(preview_root, replay.TESTED_FILE), run)
+    files, count, total = verified_pages(pages_root, run)
+    drift = sorted(name for name, identity in preview["files"].items()
+                   if files.get(name) != identity)
+    receipt.require(not drift, "formal workbench differs from Pages handoff: " + ", ".join(drift[:8]))
+    return len(preview["files"]), count, total
 
 
 if __name__ == "__main__":
@@ -111,6 +131,9 @@ if __name__ == "__main__":
         count, total = seal(Path(os.environ["RUNNER_TEMP"]).resolve(strict=True), run)
     elif len(args) == 2 and args[0] == "verify":
         count, total = verify(Path(args[1]), run)
+    elif len(args) == 3 and args[0] == "verify-pair":
+        overlap, count, total = verify_pair(Path(args[1]), Path(args[2]), run)
+        print(f"Formal workbench / Pages overlap (not release): {overlap} matching files")
     else:
-        raise SystemExit("expected seal or verify ARTIFACT_ROOT")
+        raise SystemExit("expected seal, verify ARTIFACT_ROOT or verify-pair PREVIEW_ROOT PAGES_ROOT")
     print(f"Pages handoff (not release): {count} files, {total} bytes verified")
