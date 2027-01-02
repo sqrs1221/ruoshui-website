@@ -338,6 +338,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ inputs.matched_preview_artifact_id }}
+          # One validated ID; extract directly into the verified root.
+          merge-multiple: true
           path: ${{ runner.temp }}/downloaded-preview
       - name: Independently replay and verify the preview (not release)
         if: ${{ inputs.matched_preview_artifact_id != '' }}
@@ -460,6 +462,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ inputs.matched_preview_artifact_id }}
+          # One validated ID; extract directly into the verified root.
+          merge-multiple: true
           path: ${{ runner.temp }}/downloaded-preview
       - name: Independently replay and verify the preview (not release)
         if: ${{ inputs.matched_preview_artifact_id != '' }}

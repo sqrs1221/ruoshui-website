@@ -409,6 +409,22 @@ jobs:
   }
   const matchedCaller=await readFile(resolve('.github/workflows/rhmath-siglum-icu-candidate.yml'),'utf8');
   verifyMatchedRehearsal(acceptance,matchedCaller);
+  const candidateTransfer=await readFile(resolve('.github/workflows/rhmath-siglum-icu-source.yml'),'utf8');
+  function directExactArtifact(workflow, selector, directory, count){
+    const artifact='artifact-ids: '+'$'+'{{ '+selector+' }}';
+    const blocks=workflow.split(/\n      - /).filter(step=>step.includes(artifact));
+    assert.equal(blocks.length,count);
+    for(const step of blocks){
+      assert.match(step,/uses: actions\/download-artifact@v4/);
+      assert.match(step,/\n          merge-multiple: true\n/);
+      assert.ok(step.split('\n').includes('          path: '+'$'+'{{ runner.temp }}/'+directory));
+      assert.doesNotMatch(step,/\n          (name|pattern|run-id|github-token):/);
+    }
+  }
+  directExactArtifact(acceptance,'inputs.matched_preview_artifact_id','downloaded-preview',2);
+  directExactArtifact(candidateTransfer,'needs.replay.outputs.pages_handoff_id','pages-handoff',1);
+  assert.throws(()=>directExactArtifact(acceptance.replace('merge-multiple: true','merge-multiple: false'),'inputs.matched_preview_artifact_id','downloaded-preview',2));
+  assert.throws(()=>directExactArtifact(candidateTransfer.replace('path: '+'$'+'{{ runner.temp }}/pages-handoff','pattern: *'),'needs.replay.outputs.pages_handoff_id','pages-handoff',1));
   assert.throws(()=>verifyMatchedRehearsal(acceptance.replace("default: ''","default: 'latest'"),matchedCaller));
   assert.throws(()=>verifyMatchedRehearsal(acceptance,matchedCaller.replace("|| 'missing'","|| ''")));
   assert.throws(()=>verifyMatchedRehearsal(acceptance.replace('artifact-ids:','run-id:'),matchedCaller));

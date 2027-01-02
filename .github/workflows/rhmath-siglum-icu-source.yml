@@ -411,6 +411,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ needs.replay.outputs.pages_handoff_id }}
+          # One validated ID; extract directly into the verified root.
+          merge-multiple: true
           path: ${{ runner.temp }}/pages-handoff
       - name: Verify transfer, rehearse actual Pages HTTP, and verify the complete tree again
         run: |
