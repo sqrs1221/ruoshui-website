@@ -108,7 +108,8 @@ jobs:
           retention-days: 14
 
   private-tool-ui-contract:
-    runs-on: ubuntu-latest
+    # Match the Ubuntu image supported by the pinned Playwright toolchain.
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
