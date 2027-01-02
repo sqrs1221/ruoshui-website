@@ -106,3 +106,19 @@ jobs:
           path: test-results/ruoshui-catalog-offline.json
           if-no-files-found: warn
           retention-days: 14
+
+  private-tool-ui-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install playwright==1.56.0
+          python -m playwright install --with-deps chromium
+      - name: Verify 18 private-tool UI contracts without credentials
+        run: python -B scripts/test-rhmath-toolbox-private-browser.py

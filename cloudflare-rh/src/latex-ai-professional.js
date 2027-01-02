@@ -23,7 +23,15 @@ export async function requestProfessional({origin,token,task,signal,fetcher=fetc
  if(!Object.hasOwn(engines,task?.op)||typeof origin!=='string'||!/^https:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?$/.test(origin)||!/^[A-Za-z0-9_-]{32,128}$/.test(token))throw Error('需要已配置的同源私有服务令牌。');
  const body=JSON.stringify(task);if(new TextEncoder().encode(body).length>5600000)throw Error('输入超限。');
  const res=await fetcher(origin+'/rhmath-private-native/professional',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body,cache:'no-store',credentials:'omit',redirect:'error',signal});
- if(!res.ok)throw Error('专业工具 HTTP '+res.status+'：核对服务开关、依赖、输入及运行环境。');
+ if(!res.ok){
+  const reason={
+   401:'本站私有服务令牌未通过验证，请重新输入管理员发放的令牌。',
+   403:'该令牌无权执行此操作，请联系本站管理员。',
+   429:'服务请求过于频繁，请稍后再试。',
+   503:'本站私有服务暂不可用，请联系管理员检查服务是否启用。'
+  }[res.status]||'请核对输入；若问题持续，请联系本站管理员。';
+  throw Error('专业工具 HTTP '+res.status+'：'+reason);
+ }
  const size=Number(res.headers.get('Content-Length'));if(!Number.isSafeInteger(size)||size<1||size>11300000||!/^application\/json(?:;|$)/i.test(res.headers.get('Content-Type')||'')||!res.body)throw Error('专业工具响应无效。');
  const reader=res.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});let total=0,text='';
  try{for(;;){signal?.throwIfAborted();const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>size)throw Error('响应超限。');text+=decoder.decode(value,{stream:true})}text+=decoder.decode()}finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
