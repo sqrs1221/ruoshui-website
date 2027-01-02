@@ -13,6 +13,8 @@ on:
       - 'scripts/latex-asset-cache.mjs'
       - 'scripts/build-rh-latex.mjs'
       - 'scripts/verify-rh-latex-dist.mjs'
+      - 'scripts/verify-rh-production-content.mjs'
+      - 'scripts/test-rh-production-content.mjs'
       - 'scripts/test-rh-latex-*'
       - 'scripts/test-rh-unified-asset-route.mjs'
       - 'scripts/test-rh-unified-readback.mjs'
@@ -135,10 +137,9 @@ jobs:
         run: node scripts/build-rh.mjs
       - name: Verify independently bundled corpus
         run: |
-          node -e 'const d=require("./dist-rh/open-math-formal-manifest.json");if(!d.complete||d.files.length!==2168||d.expectedFiles!==2168)throw Error("Full formal source snapshot not bundled");console.log("Formal source files:",d.files.length)'
-          node -e 'const d=require("./dist-rh/open-math-formal-declarations.json");if(!d.complete||d.sourceFiles!==2168||d.counts.researchOpen<1000||d.counts.total!==d.rows.length)throw Error("Declaration inventory incomplete");console.log(JSON.stringify(d.counts))'
-          node -e 'const d=require("./dist-rh/open-math-thesis-index.json");if(d.entries.length!==5035)throw Error("Thesis index incomplete")'
-          node -e 'const d=require("./dist-rh/open-math-unsolved-index.json");if(d.published!==17614||d.archived!==1417||d.rows.length+d.aliases.length!==17614)throw Error("UnsolvedMath metadata incomplete")'
+          set -euo pipefail
+          node scripts/test-rh-production-content.mjs
+          node scripts/verify-rh-production-content.mjs dist-rh "$GITHUB_SHA"
       - name: Verify LaTeX assets before production authorization
         run: node scripts/verify-rh-latex-dist.mjs dist-rh
       - name: Verify build revision before production authorization

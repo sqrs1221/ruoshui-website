@@ -11,6 +11,8 @@ on:
       - 'scripts/rh-siglum-preview-receipt.py'
       - 'scripts/rh-siglum-preview-replay.py'
       - 'scripts/rh-siglum-pages-handoff.py'
+      - 'scripts/verify-rh-production-content.mjs'
+      - 'scripts/test-rh-production-content.mjs'
       - 'scripts/test-rh-siglum-pages-handoff.py'
       - 'scripts/test-rh-siglum-pages-readback.mjs'
       - 'scripts/ruoshui-release-readback.mjs'
@@ -43,6 +45,8 @@ on:
       - 'scripts/rh-siglum-preview-receipt.py'
       - 'scripts/rh-siglum-preview-replay.py'
       - 'scripts/rh-siglum-pages-handoff.py'
+      - 'scripts/verify-rh-production-content.mjs'
+      - 'scripts/test-rh-production-content.mjs'
       - 'scripts/test-rh-siglum-pages-handoff.py'
       - 'scripts/test-rh-siglum-pages-readback.mjs'
       - 'scripts/ruoshui-release-readback.mjs'
@@ -105,8 +109,13 @@ jobs:
           artifact-ids: ${{ needs.differential.outputs.verified_pages_artifact_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/pages-handoff
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Verify the two receipts and compare the actual tested bytes (not release)
         run: |
           set -euo pipefail
           python3 -B scripts/test-rh-siglum-pages-handoff.py
           python3 -B scripts/rh-siglum-pages-handoff.py verify-pair "$RUNNER_TEMP/formal-preview" "$RUNNER_TEMP/pages-handoff"
+          node scripts/test-rh-production-content.mjs
+          node scripts/verify-rh-production-content.mjs "$RUNNER_TEMP/pages-handoff/candidate-site" "$GITHUB_SHA"

@@ -324,6 +324,18 @@ jobs:
    assert.match(source,/curl --proto '=https' --connect-timeout 10 --max-time 30 -sS -o \/tmp\/rhmath\.json/);
    return code;
   }
+  function verifyStaticQualification(source){
+    const begin=source.indexOf('- name: Verify independently bundled corpus');
+    const end=source.indexOf('- name: Verify LaTeX assets before production authorization',begin);
+    assert.ok(begin>source.indexOf('- name: Build and validate website')&&end>begin&&end<source.indexOf('- name: Verify account authorization and production project'));
+    const step=source.slice(begin,end);
+    assert.ok(step.includes('node scripts/test-rh-production-content.mjs'));
+    assert.ok(step.includes('node scripts/verify-rh-production-content.mjs dist-rh "$GITHUB_SHA"'));
+    assert.doesNotMatch(step,/continue-on-error|\bif:|\|\|/);
+    verifyProductionTriggerCoverage(source,['scripts/verify-rh-production-content.mjs','scripts/test-rh-production-content.mjs']);
+  }
+  verifyStaticQualification(source);
+  assert.throws(()=>verifyStaticQualification(source.replace('node scripts/verify-rh-production-content.mjs dist-rh','node scripts/verify-rh-production-content.mjs other-dir')));
   const credentialCode=verifyProductionDelivery(source);
   for(const path of productionTriggerPaths)
    assert.throws(()=>verifyProductionDelivery(source.replace("      - '"+path+"'\n",'')));
@@ -445,6 +457,7 @@ jobs:
     assert.match(job,/^    needs: \[differential, formal-rehearsal\]$/m);
     assert.match(job,/rh-siglum-pages-handoff\.py verify-pair "\$RUNNER_TEMP\/formal-preview" "\$RUNNER_TEMP\/pages-handoff"$/m);
     assert.doesNotMatch(job,/secrets\.|deploy|continue-on-error|always\(/);
+    assert.ok(job.includes('node scripts/verify-rh-production-content.mjs "$RUNNER_TEMP/pages-handoff/candidate-site" "$GITHUB_SHA"'));
     directExactArtifact(job,verifiedPagesSelector,'pages-handoff',1);
     directExactArtifact(job,formalPreviewSelector,'formal-preview',1);
   }
