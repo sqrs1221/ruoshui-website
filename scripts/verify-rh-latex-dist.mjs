@@ -11,7 +11,7 @@ export const RHMATH_STATIC_FILES=Object.freeze([
  ...['latex.html','research-compute.html','research-hub.html','rh-unified-search.js','research-projects.html','research-project-core.mjs','research-project-store.mjs','research-project-ui.mjs'].map(output=>({source:'cloudflare-rh/public/'+output,output})),
  ...integratedToolFiles(),
  ...['index.html','style.css'].map(name=>({source:'cloudflare-rh/public/exam-ai/'+name,output:'exam-ai/'+name})),
- ...['index.html','toolbox.js','toolbox-catalog.js','toolbox-navigation.js','toolbox-core.js','toolbox-extra.js','toolbox-regex-worker.js','toolbox-image.js','toolbox-media.js','toolbox-pdf.js','toolbox-pdf-edit.js','toolbox-local-ocr.js','toolbox-language.js','toolbox-video.js','toolbox-education.js','toolbox-life.js','toolbox-file-audit.js','toolbox-yaml-worker.js','toolbox-document-fields.js','toolbox-steg.js','toolbox-region-data.js','region-data.LICENSE','toolbox-food-data.js','food-data.LICENSE','toolbox-postal-data.js','toolbox-geo-ip.js'].map(name=>({source:'cloudflare-rh/public/toolbox/'+name,output:'toolbox/'+name}))
+ ...['index.html','toolbox.js','toolbox-catalog.js','toolbox-navigation.js','toolbox-core.js','toolbox-extra.js','toolbox-regex-worker.js','toolbox-qr-worker.js','toolbox-image.js','toolbox-media.js','toolbox-pdf.js','toolbox-pdf-edit.js','toolbox-local-ocr.js','toolbox-language.js','toolbox-video.js','toolbox-education.js','toolbox-life.js','toolbox-file-audit.js','toolbox-yaml-worker.js','toolbox-document-fields.js','toolbox-steg.js','toolbox-region-data.js','region-data.LICENSE','toolbox-food-data.js','food-data.LICENSE','toolbox-postal-data.js','toolbox-geo-ip.js'].map(name=>({source:'cloudflare-rh/public/toolbox/'+name,output:'toolbox/'+name}))
 ].map(file=>Object.freeze(file)));
 // 浏览器模块的唯一打包映射；公开路径、worker 和编译隔离保持不变。
 export const RHMATH_BROWSER_MODULES=Object.freeze([
@@ -41,8 +41,16 @@ export const RHMATH_VENDOR_ASSETS=Object.freeze([
  ...['cmaps','iccs','standard_fonts','wasm','LICENSE'].map(name=>['pdfjs-dist/'+name,'static/pdf/'+name,name!=='LICENSE'])
 ].map(([source,output,recursive])=>Object.freeze({source:'node_modules/'+source,output,recursive})));
 const required=[...RHMATH_STATIC_FILES.map(f=>f.output),...RHMATH_BROWSER_MODULES.map(m=>m.output),'static/latex/worker.js','static/latex/busytex.js','static/latex/xzwasm.js','static/latex/xzwasm.wasm','static/latex/runtime-status.json',...RHMATH_VENDOR_ASSETS.filter(a=>!a.recursive).map(a=>a.output),'toolbox/pdf-lib.mjs','toolbox/pdf-lib.LICENSE.md','toolbox/markdown.mjs','toolbox/office.mjs','toolbox/ocr.mjs'];
-export const OCR_ASSETS=['tesseract.esm.min.js','worker.min.js','worker.LICENSE.txt','tesseract.LICENSE.txt','tesseract-package.LICENSE.md','tesseract-core-lstm.wasm.js','core.LICENSE','eng.traineddata.gz','eng.README.md','chi_sim.traineddata.gz','chi_sim.README.md','opencc.mjs','opencc.LICENSE','pinyin.mjs','pinyin.LICENSE','yaml.mjs','yaml.LICENSE','dbip-country-ipv4-num.csv','dbip-country-ipv6-num.csv','DBIP-LICENSE'];
+export const OCR_ASSETS=['tesseract.esm.min.js','worker.min.js','worker.LICENSE.txt','tesseract.LICENSE.txt','tesseract-package.LICENSE.md','tesseract-core-lstm.wasm.js','core.LICENSE','eng.traineddata.gz','eng.README.md','chi_sim.traineddata.gz','chi_sim.README.md','opencc.mjs','opencc.LICENSE','pinyin.mjs','pinyin.LICENSE','yaml.mjs','yaml.LICENSE','jsqr.js','jsqr.LICENSE','dbip-country-ipv4-num.csv','dbip-country-ipv6-num.csv','DBIP-LICENSE'];
 const dirs=RHMATH_VENDOR_ASSETS.filter(a=>a.recursive).map(a=>a.output);
+// Pages silently drops rules beyond its 100-rule budget. Count the actual
+// publication input, not only the rules we happen to probe in the browser.
+export function verifyPagesHeaderBudget(source){
+ const rules=source.split(/\r?\n/).filter(line=>line.trim()&&!/^\s/.test(line)&&!line.startsWith('#')).length;
+ if(!rules||rules>100)throw Error('Invalid Pages _headers budget: '+rules+' rules (maximum 100)');
+ return rules;
+}
+
 export async function verifyLatexDist(root){
  const assets=new Map(),checkedDirectories=new Set();
  // lstat on a leaf follows intermediate symlinks; validate every directory below root.
@@ -56,6 +64,7 @@ export async function verifyLatexDist(root){
  async function file(path){const stat=await lstat(join(root,path));if(!stat.isFile()||stat.size<1||stat.size>MAX_ASSET)throw Error('Invalid or oversized LaTeX asset: '+path);assets.set(path,stat.size)}
  async function walk(path){await directory(path);const names=await readdir(join(root,path));if(!names.length)throw Error('Empty asset directory: '+path);for(const name of names){const child=path+'/'+name;const entry=await lstat(join(root,child));if(entry.isDirectory())await walk(child);else await file(child)}}
  for(const path of required)await file(path);
+ await file('_headers');verifyPagesHeaderBudget(await readFile(join(root,'_headers'),'utf8'));
  await directory('static/ocr');await file('static/ocr/manifest.json');const ocr=JSON.parse(await readFile(join(root,'static/ocr/manifest.json'),'utf8'));if(ocr.schema!==1||Object.keys(ocr.assets||{}).length!==OCR_ASSETS.length)throw Error('Invalid OCR manifest');for(const name of OCR_ASSETS){const path='static/ocr/'+name;await file(path);const data=await readFile(join(root,path)),m=ocr.assets[name];if(m?.bytes!==data.length||m.sha256!==createHash('sha256').update(data).digest('hex'))throw Error('OCR asset integrity mismatch: '+name)}
  for(const path of dirs)await walk(path);
  const manifest=JSON.parse(await readFile(join(root,'static/latex/runtime-status.json'),'utf8'));

@@ -7,17 +7,86 @@ const text=(v)=>{v=String(v??'');if(v.length>200000)fail('文本超过20万字�
 const json=v=>JSON.stringify(v,null,2);
 const lines=v=>text(v).split(/\r\n|\n|\r/);
 const units={length:{m:1,km:1000,cm:.01,mm:.001,in:.0254,ft:.3048,yd:.9144,mi:1609.344},bytes:{B:1,KB:1000,MB:1e6,GB:1e9,TB:1e12,KiB:1024,MiB:1048576,GiB:1073741824,TiB:1099511627776}};
-function scale(a,b,c,kind){const u=units[kind];if(!Object.hasOwn(u,b)||!Object.hasOwn(u,c))fail('未知单位');return num(num(a)*u[b]/u[c])}
-function temp(a,b,c){if(!['C','F','K'].includes(b)||!['C','F','K'].includes(c))fail('单位应为 C/F/K');const n=num(a),k=b==='K'?n:b==='C'?n+273.15:(n-32)*5/9+273.15;if(k<0)fail('低于绝对零度');return c==='K'?k:c==='C'?k-273.15:(k-273.15)*9/5+32}
+function scale(a,b,c,kind){const u=units[kind];if(!Object.hasOwn(u,b)||!Object.hasOwn(u,c))fail('未知单位');return num(num(a)*(u[b]/u[c]))}
+const absoluteZero={C:-273.15,F:-459.67,K:0};
+function temp(a,b,c){
+ if(!Object.hasOwn(absoluteZero,b)||!Object.hasOwn(absoluteZero,c))fail('单位应为 C/F/K');
+ const n=num(a);
+ if(n<absoluteZero[b])fail('低于绝对零度');
+ if(b===c)return n;
+ if(n===absoluteZero[b])return absoluteZero[c];
+ // Scale by the final ratio, not by its numerator first. Route F to C
+ // directly so values near freezing do not lose precision through kelvins.
+ const value=b==='F'?(c==='C'?(n-32)*(5/9):(n-absoluteZero.F)*(5/9))
+             :c==='F'?(b==='C'?n*(9/5)+32:n*(9/5)+absoluteZero.F)
+             :b==='C'?n-absoluteZero.C:n+absoluteZero.C;
+ if(!Number.isFinite(value))fail('换算结果超出可表示范围');
+ return Math.max(value,absoluteZero[c]);
+}
 function radix(a,b,c){const from=bounded(b,2,36),to=bounded(c,2,36),s=text(a).trim();if(!/^-?[0-9a-z]+$/i.test(s)||s.length>2048)fail('请输入最多2048位整数');let n=0n;for(const ch of s.replace(/^-/,'').toLowerCase()){const d=parseInt(ch,36);if(d>=from)fail('数字与进制不符');n=n*BigInt(from)+BigInt(d)}return (s.startsWith('-')?-n:n).toString(to)}
 function day(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(s))fail('日期格式 YYYY-MM-DD');const d=new Date(s+'T00:00:00Z');if(!Number.isFinite(+d)||d.toISOString().slice(0,10)!==s)fail('日期无效');return d}
+function formatDay(d){
+ const year=d.getUTCFullYear();
+ if(year<0||year>9999)fail('计算结果超出四位年份范围');
+ return d.toISOString().slice(0,10)
+}
+function unixToUtc(a,unit){
+ if(!['s','ms'].includes(unit))fail('单位 s 或 ms');
+ const raw=String(a).trim();
+ if(!raw)fail('请输入数值');
+ const m=/^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(raw);
+ if(!m||raw.length>200000)fail('请输入十进制时间戳');
+ const frac=m[3]??m[4]??'', full=(m[2]??'')+frac, digits=full.replace(/^0+/,'');
+ if(!digits)return new Date(0).toISOString();
+ // Place the decimal point after scaling, before converting to binary.
+ // As with Date, discard sub-millisecond precision toward zero.
+ const end=digits.length+(Number(m[5]??0)-frac.length)+(unit==='s'?3:0);
+ if(end<=0)return new Date(0).toISOString();
+ if(end>16)fail('时间戳超出日期范围');
+ const ms=Number(digits.slice(0,end).padEnd(end,'0')),max=8640000000000000;
+ if(ms>max||(ms===max&&/[1-9]/.test(digits.slice(end))))fail('时间戳超出日期范围');
+ return new Date(m[1]==='-'?-ms:ms).toISOString();
+}
+function parseIsoTime(a){
+ const m=/^((?:\d{4}|[+-]\d{6})-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d{1,3})?)?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(a);
+ if(!m||m[0]!==a)fail('请输入含时区的 ISO 日期时间（精确到毫秒）');
+ const [yearText,monthText,dayText]=/^(.+)-(\d{2})-(\d{2})$/.exec(m[1]).slice(1);
+ const year=Number(yearText),month=Number(monthText),date=Number(dayText);
+ const leap=year%4===0&&(year%100!==0||year%400===0);
+ const monthLengths=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+ if(yearText==='-000000'||month<1||month>12||date<1||date>monthLengths[month-1])fail('日期无效');
+ const t=Date.parse(a);if(!Number.isFinite(t))fail('无效时间');
+ return json({seconds:t/1000,milliseconds:t});
+}
 function randomBelow(n){if(!Number.isSafeInteger(n)||n<1||n>4294967296)fail('随机范围超限');const max=4294967296-4294967296%n;const a=new Uint32Array(1);do{crypto.getRandomValues(a)}while(a[0]>=max);return a[0]%n}
 function password(a){const chars='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*_-+=';return Array.from({length:bounded(a,12,128)},()=>chars[randomBelow(chars.length)]).join('')}
-function diff(a,b){const x=JSON.parse(text(a)),y=JSON.parse(text(b)),out=[];let count=0;function visit(x,y,path,depth){if(++count>20000||depth>100)fail('JSON复杂度超限');if(Object.is(x,y))return;if(x&&y&&typeof x==='object'&&typeof y==='object'&&Array.isArray(x)===Array.isArray(y)){for(const k of new Set([...Object.keys(x),...Object.keys(y)])){const p=path+'/'+k.replaceAll('~','~0').replaceAll('/','~1');if(!Object.hasOwn(x,k))out.push({op:'add',path:p,value:y[k]});else if(!Object.hasOwn(y,k))out.push({op:'remove',path:p});else visit(x[k],y[k],p,depth+1)}}else out.push({op:'replace',path,value:y})}visit(x,y,'',0);return json(out)}
+function diff(a,b){
+ const x=JSON.parse(text(a)),y=JSON.parse(text(b)),out=[];let count=0;
+ function visit(x,y,path,depth){
+  if(++count>20000||depth>100)fail('JSON复杂度超限');
+  if(Object.is(x,y))return;
+  if(Array.isArray(x)&&Array.isArray(y)){
+   const shared=Math.min(x.length,y.length);
+   for(let i=0;i<shared;i++)visit(x[i],y[i],path+'/'+i,depth+1);
+   for(let i=x.length-1;i>=y.length;i--)out.push({op:'remove',path:path+'/'+i});
+   for(let i=x.length;i<y.length;i++)out.push({op:'add',path:path+'/'+i,value:y[i]});
+  }else if(x&&y&&typeof x==='object'&&typeof y==='object'&&!Array.isArray(x)&&!Array.isArray(y)){
+   for(const k of new Set([...Object.keys(x),...Object.keys(y)])){
+    const p=path+'/'+k.replaceAll('~','~0').replaceAll('/','~1');
+    if(!Object.hasOwn(x,k))out.push({op:'add',path:p,value:y[k]});
+    else if(!Object.hasOwn(y,k))out.push({op:'remove',path:p});
+    else visit(x[k],y[k],p,depth+1)
+   }
+  }else out.push({op:'replace',path,value:y})
+ }
+ visit(x,y,'',0);return json(out)
+}
 function encode64(v){const bytes=new TextEncoder().encode(text(v));let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s)}
 function decode64(v){return new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(text(v)),c=>c.charCodeAt(0)))}
 function color(a){const s=text(a).trim(),m=s.match(/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i);if(!m)fail('请输入 HEX 色值');const h=m[1].length===3?[...m[1]].map(c=>c+c).join(''):m[1];const [r,g,b]=[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)),[R,G,B]=[r,g,b].map(x=>x/255),max=Math.max(R,G,B),min=Math.min(R,G,B),d=max-min,l=(max+min)/2;let hue=0;if(d)hue=60*(max===R?((G-B)/d+6)%6:max===G?(B-R)/d+2:(R-G)/d+4);return json({hex:'#'+h.toUpperCase(),rgb:[r,g,b],hsl:[+hue.toFixed(2),+(d?100*d/(1-Math.abs(2*l-1)):0).toFixed(2),+(l*100).toFixed(2)]})}
-function mortgage(a,b,c){const principal=num(a),months=bounded(b,1,1200),rate=num(c)/1200;if(principal<=0||rate<0||rate>1)fail('金额或利率无效');const monthly=rate?principal*rate/(-Math.expm1(-months*Math.log1p(rate))):principal/months;return json({monthly:+monthly.toFixed(2),total:+(monthly*months).toFixed(2),interest:+(monthly*months-principal).toFixed(2),method:'等额本息；固定利率，不含费用'})}
+function finiteAmount(n){if(!Number.isFinite(n))fail('计算结果超出可表示范围');return n}
+function money(n){return +finiteAmount(n).toFixed(2)}
+function mortgage(a,b,c){const principal=num(a),months=bounded(b,1,1200),rate=num(c)/1200;if(principal<=0||rate<0||rate>1)fail('金额或利率无效');const factor=rate?rate/(-Math.expm1(-months*Math.log1p(rate))):1/months;const monthly=rate?principal*factor:principal/months,total=rate?principal*Math.max(1,factor*months):principal;return json({monthly:money(monthly),total:money(total),interest:money(total-principal),method:'等额本息；固定利率，不含费用'})}
 function rmb(a){
  const s=String(a).trim();if(!/^\d{1,12}(?:\.\d{1,2})?$/.test(s))fail('请输入0至999999999999.99，最多两位小数');
  const [whole,fraction='']=s.split('.'),digits='零壹贰叁肆伍陆柒捌玖',units=['','拾','佰','仟'],groups=['','万','亿'];
@@ -26,9 +95,23 @@ function rmb(a){
  const j=Number((fraction+'00')[0]),fen=Number((fraction+'00')[1]);
  return (out||'零')+'元'+(j?digits[j]+'角':fen?'零':'')+(fen?digits[fen]+'分':j?'':'整')
 }
-function contribution(a,b,c,d){const salary=num(a),base=num(b),personal=num(c),company=num(d);if(salary<0||base<0||personal<0||personal>100||company<0||company>100)fail('参数超限');const own=base*personal/100,employer=base*company/100;return json({personal:+own.toFixed(2),employer:+employer.toFixed(2),remainingBeforeTax:+(salary-own).toFixed(2),scope:'用户指定合计费率；不含各地区基数上下限及个税'})}
-function equalPrincipal(a,b,c){const p=num(a),n=bounded(b,1,1200),r=num(c)/1200;if(p<=0||r<0||r>1)fail('金额或利率无效');const principal=p/n,interest=p*r*(n+1)/2;return json({first:+(principal+p*r).toFixed(2),last:+(principal+principal*r).toFixed(2),monthlyDecrease:+(principal*r).toFixed(2),interest:+interest.toFixed(2),total:+(p+interest).toFixed(2),scope:'等额本金；固定利率，不含费用'})}
-function partition(a,b){const total=num(a),sizes=String(b).split(',').map(x=>num(x.trim()));if(total<=0||sizes.length>32||sizes.some(x=>x<=0))fail('容量无效');const used=sizes.reduce((x,y)=>x+y,0);if(used>total)fail('分区容量超过总容量');return json({totalGiB:total,partitionsGiB:sizes,remainingGiB:total-used,scope:'仅规划，不操作磁盘'})}
+function contribution(a,b,c,d){const salary=num(a),base=num(b),personal=num(c),company=num(d);if(salary<0||base<0||personal<0||personal>100||company<0||company>100)fail('参数超限');const own=base*(personal/100),employer=base*(company/100);return json({personal:money(own),employer:money(employer),remainingBeforeTax:money(salary-own),scope:'用户指定合计费率；不含各地区基数上下限及个税'})}
+function equalPrincipal(a,b,c){const p=num(a),n=bounded(b,1,1200),r=num(c)/1200;if(p<=0||r<0||r>1)fail('金额或利率无效');const principal=p/n,interest=p*(r*((n+1)/2));return json({first:money(principal+p*r),last:money(principal+principal*r),monthlyDecrease:money(principal*r),interest:money(interest),total:money(p+interest),scope:'等额本金；固定利率，不含费用'})}
+function partition(a,b){
+ const parts=text(b).split(',');
+ if(parts.length>32)fail('最多支持32个分区');
+ const decimal=value=>{
+  const m=/^\+?(\d{1,12})(?:\.(\d{1,9}))?$/.exec(String(value).trim());
+  if(!m)fail('请输入最多12位整数、9位小数的十进制 GiB 容量');
+  return BigInt(m[1]+(m[2]||'').padEnd(9,'0'))
+ };
+ const total=decimal(a),sizes=parts.map(decimal);
+ if(total<=0n||sizes.some(x=>x<=0n))fail('容量必须为正');
+ const used=sizes.reduce((x,y)=>x+y,0n);
+ if(used>total)fail('分区容量超过总容量');
+ const giB=n=>Number(n/1000000000n)+Number(n%1000000000n)/1e9;
+ return json({totalGiB:giB(total),partitionsGiB:sizes.map(giB),remainingGiB:giB(total-used),scope:'仅规划，不操作磁盘'})
+}
 const fields=(...items)=>items.map(([label,value='',type='text'])=>({label,value,type}));
 const op=(id,category,title,inputs,run)=>Object.freeze({id,category,title,inputs,run});
 export const TOOLS=Object.freeze([
@@ -36,17 +119,17 @@ export const TOOLS=Object.freeze([
  op('rmb-uppercase','data','人民币数字大写',fields(['金额','10001.05']),rmb),
  op('social-contribution','data','社保公积金缴费估算（自填合计费率）',fields(['税前月薪','10000'],['缴费基数','10000'],['个人合计 %','15'],['单位合计 %','25']),contribution),
  op('mortgage-principal','data','房贷等额本金估算',fields(['贷款本金','1000000'],['月数','360'],['年利率 %','3.1']),equalPrincipal),
- op('partition-plan','data','硬盘分区容量规划（GiB）',fields(['总容量','500'],['各分区容量，逗号分隔','100,200']),partition),
+ op('partition-plan','data','硬盘分区容量规划（GiB）',fields(['总容量 GiB（最多 9 位小数）','500'],['各分区容量 GiB，逗号分隔','100,200']),partition),
  op('weekday','data','日期星期查询',fields(['日期','2026-01-01','date']),a=>['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][day(a).getUTCDay()]),
  op('temperature','data','温度换算',fields(['数值','32'],['原单位 C/F/K','F'],['目标单位 C/F/K','C']),temp),
  op('length','data','长度换算',fields(['数值','1'],['原单位 m/km/cm/mm/in/ft/yd/mi','mi'],['目标单位','km']),(a,b,c)=>scale(a,b,c,'length')),
  op('bytes','data','字节换算（十进制/二进制）',fields(['数值','1'],['原单位 B/KB/MB/GB/TB/KiB/MiB/GiB/TiB','GiB'],['目标单位','MiB']),(a,b,c)=>scale(a,b,c,'bytes')),
  op('radix','data','任意进制整数转换',fields(['整数','FF'],['原进制','16'],['目标进制','2']),radix),
- op('timestamp','data','Unix 时间戳转 UTC',fields(['时间戳','0'],['单位 s/ms','s']),(a,b)=>{if(!['s','ms'].includes(b))fail('单位 s 或 ms');return new Date(num(a)*(b==='s'?1000:1)).toISOString()}),
- op('timestamp-inverse','data','UTC 转 Unix 时间戳',fields(['ISO 日期时间','2026-01-01T00:00:00Z']),(a)=>{if(!/(?:Z|[+-]\d{2}:\d{2})$/.test(a))fail('必须含时区');const t=Date.parse(a);if(!Number.isFinite(t))fail('无效时间');return json({seconds:t/1000,milliseconds:t})}),
+ op('timestamp','data','Unix 时间戳转 UTC',fields(['时间戳','0'],['单位 s/ms','s']),unixToUtc),
+ op('timestamp-inverse','data','UTC 转 Unix 时间戳',fields(['ISO 日期时间','2026-01-01T00:00:00Z']),parseIsoTime),
  op('date-diff','data','日期间隔',fields(['开始日期','2026-01-01','date'],['结束日期','2026-02-01','date']),(a,b)=>(day(b)-day(a))/86400000),
- op('date-add','data','日期加减 / 保质期计算',fields(['起始日期','2026-01-01','date'],['天数','30']),(a,b)=>new Date(+day(a)+bounded(b,-365000,365000)*86400000).toISOString().slice(0,10)),
- op('bmi','data','BMI 计算',fields(['体重 kg','65'],['身高 m','1.70']),(a,b)=>{const w=num(a),h=num(b);if(w<=0||h<=0)fail('体重及身高必须为正');return (w/h**2).toFixed(2)+' kg/m²（仅指标，不作诊断）'}),
+ op('date-add','data','日期加减 / 保质期计算',fields(['起始日期','2026-01-01','date'],['天数','30']),(a,b)=>formatDay(new Date(+day(a)+bounded(b,-365000,365000)*86400000))),
+ op('bmi','data','BMI 计算',fields(['体重 kg','65'],['身高 m','1.70']),(a,b)=>{const w=num(a),h=num(b);if(w<=0||h<=0)fail('体重及身高必须为正');return finiteAmount((w/h)/h).toFixed(2)+' kg/m²（仅指标，不作诊断）'}),
  op('mortgage','data','房贷等额本息估算',fields(['贷款本金','1000000'],['月数','360'],['年利率 %','3.1']),mortgage),
  op('investment','data','投资复利情景计算',fields(['本金','10000'],['年数','5'],['假设年收益率 %','3']),(a,b,c)=>{const p=num(a),n=num(b),r=num(c)/100;if(p<0||n<0||n>100||r< -1)fail('参数超限');const end=num(p*(1+r)**n);return json({end:+end.toFixed(2),gain:+(end-p).toFixed(2),scope:'固定收益率假设，不保证实际收益'})}),
  op('dedupe','text','文本按行去重',fields(['文本','苹果\n香蕉\n苹果','textarea']),a=>[...new Set(lines(a))].join('\n')),

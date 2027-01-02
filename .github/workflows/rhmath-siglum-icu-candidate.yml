@@ -6,17 +6,69 @@ on:
     branches: [main]
     paths:
       - 'scripts/stage-rh-siglum-icu-candidate.py'
+      - 'scripts/stage-rh-siglum-matching-workbench.py'
+      - 'scripts/stage-rh-siglum-candidate-fandol.py'
+      - 'scripts/rh-siglum-preview-receipt.py'
+      - 'scripts/rh-siglum-preview-replay.py'
+      - 'scripts/rh-siglum-pages-handoff.py'
+      - 'scripts/verify-rh-production-content.mjs'
+      - 'scripts/test-rh-production-content.mjs'
+      - 'scripts/test-rh-siglum-pages-handoff.py'
+      - 'scripts/test-rh-siglum-pages-readback.mjs'
+      - 'scripts/ruoshui-release-readback.mjs'
+      - 'cloudflare-rh/public/_headers'
+      - 'scripts/test-rh-siglum-replayed-sdk.py'
+      - 'scripts/rhmath_matched_sdk_transport.py'
+      - 'scripts/test-rhmath-matched-sdk-transport.py'
+      - 'scripts/test-rh-latex-sdk-probe.py'
+      - 'scripts/rhmath_browser_wasm_identity.py'
+      - 'scripts/test-rh-wasm-controlled-browser.py'
+      - 'scripts/test-rh-latex-runtime-integrity.py'
+      - 'scripts/test-rh-latex-sdk-probe.mjs'
+      - 'scripts/test-rh-latex-sdk-probe-entry.js'
+      - 'scripts/rhmath_matching_xdv.py'
+      - 'scripts/test-rh-latex-browser.py'
       - 'scripts/patch-rh-siglum-icu-source.py'
       - 'scripts/rhmath_siglum_icu_probe_policy.py'
       - 'scripts/test-rh-siglum-icu-probe*'
+      - 'scripts/test-rh-siglum-gzip-transport.py'
+      - 'scripts/rh-siglum-packed-wasm.mjs'
+      - 'scripts/test-rh-siglum-packed-wasm.mjs'
+      - '.github/workflows/rhmath-main-latex-acceptance.yml'
       - '.github/workflows/rhmath-siglum-icu-candidate.yml'
       - '.github/workflows/rhmath-siglum-icu-source.yml'
   pull_request:
     paths:
       - 'scripts/stage-rh-siglum-icu-candidate.py'
+      - 'scripts/stage-rh-siglum-matching-workbench.py'
+      - 'scripts/stage-rh-siglum-candidate-fandol.py'
+      - 'scripts/rh-siglum-preview-receipt.py'
+      - 'scripts/rh-siglum-preview-replay.py'
+      - 'scripts/rh-siglum-pages-handoff.py'
+      - 'scripts/verify-rh-production-content.mjs'
+      - 'scripts/test-rh-production-content.mjs'
+      - 'scripts/test-rh-siglum-pages-handoff.py'
+      - 'scripts/test-rh-siglum-pages-readback.mjs'
+      - 'scripts/ruoshui-release-readback.mjs'
+      - 'cloudflare-rh/public/_headers'
+      - 'scripts/test-rh-siglum-replayed-sdk.py'
+      - 'scripts/rhmath_matched_sdk_transport.py'
+      - 'scripts/test-rhmath-matched-sdk-transport.py'
+      - 'scripts/test-rh-latex-sdk-probe.py'
+      - 'scripts/rhmath_browser_wasm_identity.py'
+      - 'scripts/test-rh-wasm-controlled-browser.py'
+      - 'scripts/test-rh-latex-runtime-integrity.py'
+      - 'scripts/test-rh-latex-sdk-probe.mjs'
+      - 'scripts/test-rh-latex-sdk-probe-entry.js'
+      - 'scripts/rhmath_matching_xdv.py'
+      - 'scripts/test-rh-latex-browser.py'
       - 'scripts/patch-rh-siglum-icu-source.py'
       - 'scripts/rhmath_siglum_icu_probe_policy.py'
       - 'scripts/test-rh-siglum-icu-probe*'
+      - 'scripts/test-rh-siglum-gzip-transport.py'
+      - 'scripts/rh-siglum-packed-wasm.mjs'
+      - 'scripts/test-rh-siglum-packed-wasm.mjs'
+      - '.github/workflows/rhmath-main-latex-acceptance.yml'
       - '.github/workflows/rhmath-siglum-icu-candidate.yml'
       - '.github/workflows/rhmath-siglum-icu-source.yml'
 permissions:
@@ -26,3 +78,44 @@ jobs:
     # One actual source rebuild, followed by the original two controls and
     # the repaired engine. A data-only experiment is not a release candidate.
     uses: ./.github/workflows/rhmath-siglum-icu-source.yml
+  formal-rehearsal:
+    needs: differential
+    # Do not run against an empty handoff (which is the old runtime control).
+    # A missing producer output is deliberately invalid and fails closed.
+    uses: ./.github/workflows/rhmath-main-latex-acceptance.yml
+    with:
+      matched_preview_artifact_id: ${{ needs.differential.outputs.replayed_preview_artifact_id || 'missing' }}
+  reconcile-candidate-evidence:
+    # A green rehearsal and a green Pages readback must cover the same bytes.
+    needs: [differential, formal-rehearsal]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require two distinct exact same-run artifact IDs
+        env:
+          WORKBENCH_ID: ${{ needs.differential.outputs.replayed_preview_artifact_id }}
+          PAGES_ID: ${{ needs.differential.outputs.verified_pages_artifact_id }}
+        run: '[[ "$WORKBENCH_ID" =~ ^[1-9][0-9]*$ && "$PAGES_ID" =~ ^[1-9][0-9]*$ && "$WORKBENCH_ID" != "$PAGES_ID" ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.differential.outputs.replayed_preview_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/formal-preview
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.differential.outputs.verified_pages_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/pages-handoff
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify the two receipts and compare the actual tested bytes (not release)
+        run: |
+          set -euo pipefail
+          python3 -B scripts/test-rh-siglum-pages-handoff.py
+          python3 -B scripts/rh-siglum-pages-handoff.py verify-pair "$RUNNER_TEMP/formal-preview" "$RUNNER_TEMP/pages-handoff"
+          node scripts/test-rh-production-content.mjs
+          node scripts/verify-rh-production-content.mjs "$RUNNER_TEMP/pages-handoff/candidate-site" "$GITHUB_SHA"

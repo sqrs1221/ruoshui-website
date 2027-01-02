@@ -70,7 +70,7 @@ const MEDIA_TOOLS=[
  media('qr-generate','二维码生成（短文本）',[{label:'文本或链接（最多106 ASCII字节）',type:'textarea',value:'https://example.org'},txt('每模块像素','8')]),
  media('qr-style','二维码美化（高对比配色）',[{label:'短文本',type:'textarea',value:'RHMath'},txt('每模块像素','8'),txt('前景 HEX','#123456'),txt('背景 HEX','#FFFFFF')]),
  media('qr-card','二维码名片（短 vCard）',[txt('姓名','RHMath'),txt('电话',''),txt('邮箱',''),txt('每模块像素','8')]),
- media('qr-scan','二维码扫描（浏览器接口）',[{label:'二维码图片',type:'file',value:''}]),
+ media('qr-scan','二维码扫描（本机）',[{label:'二维码图片（本机备用解码返回单个结果）',type:'file',value:''}]),
  media('gif-compose','GIF 合成（多图）',[{label:'按选择顺序上传2至40张静态图片',type:'image-files',value:''},txt('宽 px','320'),txt('高 px','240'),txt('每帧毫秒','200'),txt('循环次数（0无限）','0')]),
  media('gif-split','GIF 分解（逐帧 PNG）',[{label:'GIF 动图，最多40帧',type:'gif-file',value:''}])
 ];

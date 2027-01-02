@@ -7,7 +7,13 @@ parser.add_argument('--smoke', action='store_true', help='independent cold and e
 parser.add_argument('--handoff-only', action='store_true', help='only verify advanced ZIP transfer, no compiler execution')
 parser.add_argument('--handoff-output', type=pathlib.Path, help='new absolute directory for actual combined-book browser downloads')
 parser.add_argument('--handoff-input', type=pathlib.Path, help='actual independent workbench ZIPs for reverse acceptance')
+parser.add_argument('--require-packed-wasm', action='store_true', help='assert candidate-only packed WASM HTTP requests and reject raw fallback')
+parser.add_argument('--verify-matching-xdv', action='store_true', help='also compare the candidate’s real XDV source points with words in its actual two-page PDF')
 args=parser.parse_args()
+if args.require_packed_wasm and (args.handoff_only or args.modules_only):
+    parser.error("--require-packed-wasm requires actual compilation")
+if args.verify_matching_xdv and (args.smoke or args.handoff_only or args.modules_only):
+    parser.error('--verify-matching-xdv runs the complete project suite; do not combine it with a narrower gate')
 if args.handoff_input and (not args.handoff_only or not args.handoff_input.is_absolute() or args.handoff_output):
     parser.error('--handoff-input requires --handoff-only and an absolute directory, without --handoff-output')
 if args.handoff_output and (not args.handoff_only or not args.handoff_output.is_absolute()):
@@ -18,9 +24,49 @@ if args.handoff_output:
     args.handoff_output.mkdir(mode=0o700)
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from functools import partial
+from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 ROOT = pathlib.Path(os.environ.get("RHMATH_LATEX_DIST", "dist-rh-latex")).resolve()
+transport_hits={"packed":0,"raw":0}
+raw_browser_requests=[]
+transport_lock=threading.Lock()
+if args.require_packed_wasm and (not (ROOT/"static/latex/icu-rebuilt.wasm.pack").is_file()
+        or (ROOT/"static/latex/icu-rebuilt.wasm").exists()):
+    parser.error("packed candidate required; raw fallback file must not exist")
+
+def track_packed_transport(context):
+    seen={"packed":0,"isolated":0}
+    if args.require_packed_wasm:
+        def on_request(request):
+            address=urlsplit(request.url)
+            if address.path.endswith(("/busytex.wasm","/icu-rebuilt.wasm")):
+                raw_browser_requests.append(request.url)
+            if address.path=="/static/latex/icu-rebuilt.wasm.pack" and address.netloc==urlsplit(url).netloc:
+                seen["packed"]+=1
+                if request.frame.url=="about:srcdoc":
+                    seen["isolated"]+=1
+        context.on("request",on_request)
+    return seen
+
+def assert_packed_transport():
+    if args.require_packed_wasm:
+        with transport_lock:
+            assert transport_hits["packed"]>0 and transport_hits["raw"]==0 and not raw_browser_requests, (transport_hits,raw_browser_requests)
+            print("PASS: real workbench used packed WASM only:",transport_hits,flush=True)
+
 class Handler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if args.require_packed_wasm:
+            resource=self.path.partition("?")[0]
+            with transport_lock:
+                if resource=="/static/latex/icu-rebuilt.wasm.pack":
+                    transport_hits["packed"]+=1
+                elif resource.endswith("/icu-rebuilt.wasm") or resource.endswith("/busytex.wasm"):
+                    transport_hits["raw"]+=1
+                    self.send_error(410,"Raw WASM is disabled in this candidate")
+                    return
+        super().do_GET()
+
     def end_headers(self):
         if self.path.split("?")[0] == "/latex.html":
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' https://packages.siglum.org; frame-src 'self' blob:; font-src 'self' data: blob:; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -77,6 +123,7 @@ def smoke_matrix(browser):
     for label,isolated,engines in rows:
         print("START "+label,flush=True)
         context=browser.new_context(accept_downloads=True,service_workers="block")
+        seen=track_packed_transport(context)
         page=context.new_page()
         page.on("pageerror",lambda error:print("Page error: "+str(error)[:1000],flush=True))
         try:
@@ -197,6 +244,8 @@ def smoke_matrix(browser):
                     expect(page.locator("#unifiedBusytex")).not_to_be_checked()
                     expect(page.locator("#files li").filter(has_text="recovery-fixture.txt")).to_have_count(1)
                     print("PASS diagnostic: pdfLaTeX recovered after Xe failure in unchanged context; Xe release blocker retained",flush=True)
+            if args.require_packed_wasm:
+                assert seen["isolated" if isolated else "packed"]>0, (label,seen)
             if label+"/xelatex" not in failures:
                 print("PASS "+label,flush=True)
         except Exception as exc:
@@ -326,9 +375,11 @@ try:
             raise SystemExit(0)
         if args.smoke:
             smoke_matrix(browser)
+            assert_packed_transport()
             browser.close()
             raise SystemExit(0)
         page=browser.new_page(accept_downloads=True,viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
+        track_packed_transport(page.context)
         page.on("dialog",lambda d:d.accept())
         page.goto(url,wait_until="domcontentloaded")
         expect(page.locator("#compile")).to_be_enabled(timeout=30000)
@@ -367,7 +418,8 @@ try:
             print("PASS real browser independent pages and missing-review isolation",flush=True)
             toolbox=browser.new_page(accept_downloads=True,viewport={"width":390,"height":844},is_mobile=True,has_touch=True)
             errors=[];toolbox.on("pageerror",lambda error:errors.append(str(error)))
-            toolbox.goto(url.replace('/latex.html','/toolbox/index.html'),wait_until="domcontentloaded")
+            response=toolbox.goto(url.replace('/latex.html','/toolbox/'),wait_until="domcontentloaded")
+            assert response and response.ok, 'canonical toolbox route did not load'
             try:
                 expect(toolbox.locator('#count')).to_have_text('171 项本地工具 + 18 项私有服务工具')
             except AssertionError as e:
@@ -858,15 +910,19 @@ try:
                 toolbox.locator('#query').fill(title);toolbox.get_by_role('button',name=title,exact=True).click()
                 toolbox.locator('#run').click();expect(toolbox.locator('#status')).to_contain_text('本机图像处理')
                 expect(toolbox.locator('#files a')).to_have_count(1)
-            toolbox.locator('#query').fill('二维码扫描');toolbox.get_by_role('button',name='二维码扫描（浏览器接口）',exact=True).click()
+            toolbox.locator('#query').fill('二维码扫描');toolbox.get_by_role('button',name='二维码扫描（本机）',exact=True).click()
             toolbox.locator('#fields input[type=file]').set_input_files({'name':'qr.png','mimeType':'image/png','buffer':qr})
-            supported=toolbox.evaluate("async()=>typeof BarcodeDetector!=='undefined'&&(await BarcodeDetector.getSupportedFormats()).includes('qr_code')")
             toolbox.locator('#run').click()
-            if supported:
-                expect(toolbox.locator('#status')).to_contain_text('本机图像处理')
-                with toolbox.expect_download() as saved:toolbox.locator('#files a').click()
-                assert json.loads(pathlib.Path(saved.value.path()).read_text())==['AAAAA']
-            else:expect(toolbox.locator('#status')).to_contain_text('没有二维码识别接口')
+            expect(toolbox.locator('#status')).to_contain_text('本机图像处理')
+            with toolbox.expect_download() as saved:toolbox.locator('#files a').click()
+            assert json.loads(pathlib.Path(saved.value.path()).read_text())==['AAAAA']
+            toolbox.evaluate("Object.defineProperty(window,'BarcodeDetector',{value:undefined,configurable:true})")
+            with toolbox.expect_event('worker', predicate=lambda worker: worker.url == url.replace('/latex.html','/toolbox/toolbox-qr-worker.js')):
+                toolbox.locator('#run').click()
+            expect(toolbox.locator('#status')).to_contain_text('本机图像处理')
+            with toolbox.expect_download() as saved:toolbox.locator('#files a').click()
+            assert json.loads(pathlib.Path(saved.value.path()).read_text())==['AAAAA']
+            print("PASS QR default and forced local worker decoded the same PNG",flush=True)
             blue=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',6,6,8,2,0,0,0))+chunk(b'IDAT',zlib.compress((b'\0'+b'\0\0\xff'*6)*6))+chunk(b'IEND',b'')
             toolbox.locator('#query').fill('GIF 合成');toolbox.get_by_role('button',name='GIF 合成（多图）',exact=True).click()
             toolbox.locator('#fields input[type=file]').set_input_files([{'name':'red.png','mimeType':'image/png','buffer':png},{'name':'blue.png','mimeType':'image/png','buffer':blue}])
@@ -1147,6 +1203,9 @@ try:
         with page.expect_download() as event:
             page.locator("#syncDownload").click()
         assert b"SyncTeX Version:1" in pathlib.Path(event.value.path()).read_bytes()
+        if args.verify_matching_xdv:
+            from rhmath_matching_xdv import verify_pair
+            verify_pair(result, event.value.path())
         expect(page.locator("#syncMain")).to_be_enabled()
         page.locator("#source").evaluate("(el)=>{let n=el.value.indexOf('SyncSecondMarker');el.focus();el.setSelectionRange(n,n)}")
         page.locator("#syncMain").click()
@@ -1206,6 +1265,11 @@ try:
             for marker in ("Theorem1followsfrom","Thetypesettingreferenceis[1].","TheTeXbook","Addison-Wesley,1984."):
                 assert marker in plain,plain
         page.locator("#clearHandoff").click()
+        # The dependencies drawer is initially collapsed on a mobile layout.
+        # Open it through its visible summary, exactly as a reader would.
+        if not page.locator("#clearFiles").is_visible():
+            page.get_by_text("打开主文件与附加项目依赖",exact=True).click()
+        expect(page.locator("#clearFiles")).to_be_visible()
         page.locator("#clearFiles").click()
         page.locator("#autoCompile").check()
         page.locator("#source").fill(r"\documentclass{article}\begin{document}AutoCompileMarker\end{document}")
@@ -1576,7 +1640,13 @@ try:
         expect(page.locator("#projectCheck")).to_be_enabled(timeout=30000)
         expect(page.locator("#projectNotes")).not_to_contain_text("未找到明确匹配")
         book=page.locator("#source").input_value()
-        compile_pdf(page,book,"pdflatex")
+        book_pdf=compile_pdf(page,book,"pdflatex")
+        book_pages=["".join(part.split()) for part in
+                    subprocess.check_output(["pdftotext",str(book_pdf),"-"],text=True).split("\f")]
+        assert "数学讲义" in book_pages[0],book_pages
+        assert any(all(s in part for s in ("Contents","预备知识","基本不等式","习题")) for part in book_pages),book_pages
+        assert any("Chapter1预备知识" in part and "基本不等式" in part for part in book_pages),book_pages
+        assert any("Chapter2习题" in part and "请证明式(1.1)。" in part for part in book_pages),book_pages
         page.locator("details").filter(has=page.locator("#checkpointName")).evaluate("(node) => node.open = true")
         page.locator("#checkpointName").fill("书稿验收副本")
         page.locator("#checkpointSave").click()
@@ -1598,6 +1668,7 @@ try:
         expect(page.locator("#status")).to_contain_text("编译失败")
         expect(page.locator("#pdfActions")).to_be_hidden()
         browser.close()
+    assert_packed_transport()
     print("RHMath real-browser pdfLaTeX, XeLaTeX, Chinese project, mobile pagination, persistence, ZIP and error acceptance passed.")
 finally:
     server.shutdown()

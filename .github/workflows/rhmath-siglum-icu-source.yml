@@ -2,6 +2,13 @@ name: RHMath Siglum source-level ICU repair
 on:
   workflow_dispatch:
   workflow_call:
+    outputs:
+      replayed_preview_artifact_id:
+        description: ID of the current-run non-production preview, after independent browser replay
+        value: ${{ jobs.replay.outputs.verified_artifact_id }}
+      verified_pages_artifact_id:
+        description: ID of the current-run Pages artifact, usable only after successful independent readback
+        value: ${{ jobs.pages-handoff-readback.outputs.artifact_id }}
 permissions:
   contents: read
 jobs:
@@ -118,12 +125,64 @@ jobs:
           curl --fail --location --retry 2 --max-time 120 --max-filesize 21953264 https://raw.githubusercontent.com/TeX-Live/texlive-source/f26cc5ed05a1f784d1e694fe5b9cfc3ce992c03d/libs/icu/icu-src/source/data/in/icudt78l.dat -o "$RUNNER_TEMP/format-icu.dat"
           test "$(git hash-object "$RUNNER_TEMP/format-icu.dat")" = 49fcbac3ae8a124900f7ff530e9e898e5275e47e
           test "$(wc -c < "$RUNNER_TEMP/format-icu.dat")" = 21953264
+      - name: Derive the archive cache key from the exact upstream lock
+        id: format_archive_lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(sha256sum "$RUNNER_TEMP/format-source/texlive-packages.lock.json" | cut -d ' ' -f 1)"
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Restore only exact locked package archives
+        id: format_archives
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/format-texlive-archives
+          key: rhmath-siglum-format-archives-v1-${{ steps.format_archive_lock.outputs.sha256 }}
+      - name: Fetch missing archives and verify every locked archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - "$RUNNER_TEMP/format-source" "$RUNNER_TEMP/format-texlive-archives" <<'PY'
+          import json, runpy, sys, time
+          from pathlib import Path
+          source, cache = map(Path, sys.argv[1:])
+          packages = json.loads((source / "texlive-packages.lock.json").read_text())["packages"]
+          read_package = runpy.run_path(str(source / "apply-texlive-overlay.py"))["read_package"]
+          expected = {f"{name}.r{pin['revision']}.tar.xz" for name, pin in packages.items()}
+          cache.mkdir(exist_ok=True)
+          if cache.is_symlink() or any(p.name not in expected or p.is_symlink() or not p.is_file() for p in cache.iterdir()):
+              raise SystemExit("unexpected entry in locked format archive cache")
+          for name, pin in sorted(packages.items()):
+              archive = cache / f"{name}.r{pin['revision']}.tar.xz"
+              if archive.exists() and archive.stat().st_size != int(pin["containersize"]):
+                  raise SystemExit(f"size mismatch for cached {archive.name}")
+              for attempt in range(3):
+                  try:
+                      read_package(cache, name, pin)
+                      break
+                  except (OSError, ValueError) as error:
+                      if archive.exists() or attempt == 2:
+                          raise
+                      print(f"retrying locked package {name}: {error}", flush=True)
+                      time.sleep(2 ** attempt)
+          if {p.name for p in cache.iterdir()} != expected:
+              raise SystemExit("incomplete format archive cache")
+          print(f"Verified all {len(expected)} locked format archives")
+          PY
+      - name: Save only the complete verified archive set
+        if: ${{ steps.format_archives.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/format-texlive-archives
+          key: rhmath-siglum-format-archives-v1-${{ steps.format_archive_lock.outputs.sha256 }}
       - name: Generate all three formats with the repaired WASM and locked packages
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/format-source"
           export RHMATH_ICU_DATA="$RUNNER_TEMP/format-icu.dat"
+          export BUSYTEX_TEXLIVE_ARCHIVES="$RUNNER_TEMP/format-texlive-archives"
           make build/texlive-basic.txt
           bash regen-formats.sh
           make verify-basic-formats
@@ -158,9 +217,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   differential:
-    needs: rebuild
+    needs: [rebuild, matching-formats]
+    if: ${{ !cancelled() && needs.rebuild.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 120
+    outputs:
+      preview_artifact_id: ${{ steps.verified_preview.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -192,6 +254,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/probe-venv"
           "$RUNNER_TEMP/probe-venv/bin/pip" install playwright==1.56.0
           "$RUNNER_TEMP/probe-venv/bin/playwright" install --with-deps chromium
+      - name: Verify the rebuilt WASM compressed transport in Chromium (no deployment)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test scripts/test-rh-siglum-packed-wasm.mjs
+          "$RUNNER_TEMP/probe-venv/bin/python" -B scripts/test-rh-siglum-gzip-transport.py --browser dist-rh-latex/static/latex | tee "$RUNNER_TEMP/rhmath-wasm-transport.json"
       - name: Strict differential policy regression
         run: python3 -B scripts/test-rh-siglum-icu-probe-policy.py
       - name: Original pinned runtime control (known font failures retained as evidence)
@@ -206,10 +274,213 @@ jobs:
         env:
           RHMATH_ICU_PROBE: rebuilt
         run: '"$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-siglum-icu-probe.py'
+      - uses: actions/download-artifact@v4
+        if: needs.matching-formats.result == 'success'
+        with:
+          name: siglum-matching-formats-not-release
+          path: ${{ runner.temp }}/same-run-formats
+      - name: Exercise the same-run matching pair in the real shared and isolated workbench (not release)
+        if: needs.matching-formats.result == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-rh-latex.mjs "$RUNNER_TEMP/matching-workbench"
+          python3 -B scripts/rh-siglum-preview-replay.py --self-test
+          python3 -B scripts/rh-siglum-preview-replay.py capture
+          python3 -B scripts/stage-rh-siglum-matching-workbench.py "$RUNNER_TEMP/matching-workbench/static/latex" dist-rh-latex/static/latex "$RUNNER_TEMP/same-run-formats"
+          font_archive="$RUNNER_TEMP/candidate-fandol.zip"
+          font_sha=9dedbe62c740eb9c8234c601ab9537907d81044a7942bbfb1626b089bec83839
+          verified=false
+          for url in https://ctan.math.illinois.edu/obsolete/fonts/fandol.zip https://mirrors.ctan.org/obsolete/fonts/fandol.zip; do
+            if curl --proto '=https' --proto-redir '=https' --fail --location --retry 2 --max-time 180 --max-filesize 32000000 "$url" -o "$font_archive.part" &&
+               printf '%s  %s\n' "$font_sha" "$font_archive.part" | sha256sum -c -; then
+              mv "$font_archive.part" "$font_archive"
+              verified=true
+              break
+            fi
+            rm -f "$font_archive.part"
+          done
+          test "$verified" = true
+          python3 -B scripts/stage-rh-siglum-candidate-fandol.py "$RUNNER_TEMP/candidate-fandol.zip" "$RUNNER_TEMP/matching-workbench/static/latex"
+          python3 -B scripts/rh-siglum-preview-receipt.py --self-test
+          python3 -B scripts/rh-siglum-preview-receipt.py snapshot
+          export RHMATH_LATEX_DIST="$RUNNER_TEMP/matching-workbench"
+          "$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-latex-browser.py --smoke --require-packed-wasm | tee "$RUNNER_TEMP/rhmath-matching-workbench.log"
+      - name: Verify matched workbench source/PDF coordinates and full project acceptance (not release)
+        if: needs.matching-formats.result == 'success'
+        run: |
+          set -euo pipefail
+          export RHMATH_LATEX_DIST="$RUNNER_TEMP/matching-workbench"
+          "$RUNNER_TEMP/probe-venv/bin/python" -u scripts/test-rh-latex-browser.py --verify-matching-xdv --require-packed-wasm | tee "$RUNNER_TEMP/rhmath-matching-project.log"
+      - name: Seal the exact browser-tested preview (not production)
+        if: needs.matching-formats.result == 'success'
+        run: |
+          set -euo pipefail
+          python3 -B scripts/rh-siglum-preview-receipt.py seal
+          python3 -B scripts/rh-siglum-preview-receipt.py verify
+      - uses: actions/upload-artifact@v4
+        id: verified_preview
+        if: needs.matching-formats.result == 'success'
+        with:
+          name: siglum-verified-workbench-preview-not-release
+          path: |
+            ${{ runner.temp }}/matching-workbench/
+            ${{ runner.temp }}/rhmath-verified-preview.json
+            ${{ runner.temp }}/rhmath-preview-base.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: siglum-rebuilt-icu-browser-evidence
-          path: ${{ runner.temp }}/rhmath-sdk-probe-*.json
+          path: |
+            ${{ runner.temp }}/rhmath-sdk-probe-*.json
+            ${{ runner.temp }}/rhmath-matching-workbench.log
+            ${{ runner.temp }}/rhmath-matching-project.log
+            ${{ runner.temp }}/rhmath-wasm-transport.json
           if-no-files-found: error
           retention-days: 14
+  replay:
+    needs: differential
+    runs-on: ubuntu-24.04
+    timeout-minutes: 125
+    outputs:
+      verified_artifact_id: ${{ steps.replay_evidence.outputs.artifact_id }}
+      pages_handoff_id: ${{ steps.pages_handoff.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Require the exact artifact from this run
+        env:
+          PREVIEW_ARTIFACT: ${{ needs.differential.outputs.preview_artifact_id }}
+        run: '[[ "$PREVIEW_ARTIFACT" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.differential.outputs.preview_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/downloaded-preview
+      - run: pnpm install --frozen-lockfile
+      - name: Apply the tested payload to an independent workbench build
+        run: |
+          set -euo pipefail
+          export RHMATH_LATEX_ASSET_CACHE="$RUNNER_TEMP/rhmath-replay-assets"
+          node scripts/build-rh-latex.mjs "$RUNNER_TEMP/fresh-workbench"
+          python3 -B scripts/rh-siglum-preview-replay.py replay
+      - name: Check both compilers from the replayed workbench in Chromium
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils ffmpeg
+          ffmpeg -hide_banner -encoders | awk '$2 == "libvpx" { found = 1 } END { exit !found }'
+          python3 -m venv "$RUNNER_TEMP/replay-venv"
+          "$RUNNER_TEMP/replay-venv/bin/pip" install playwright==1.56.0
+          "$RUNNER_TEMP/replay-venv/bin/playwright" install --with-deps chromium
+          export RHMATH_LATEX_DIST="$RUNNER_TEMP/replayed-workbench"
+          "$RUNNER_TEMP/replay-venv/bin/python" -u scripts/test-rh-latex-browser.py --smoke --require-packed-wasm
+          python3 -B scripts/rh-siglum-preview-replay.py verify
+      - name: Build the complete Pages site and stage the verified engine together
+        run: |
+          set -euo pipefail
+          export RHMATH_LATEX_ASSET_CACHE="$RUNNER_TEMP/rhmath-replay-assets"
+          node scripts/build-rh.mjs
+          python3 -B scripts/rh-siglum-preview-replay.py stage-site
+      - name: Check toolbox and both compilers on the same complete Pages tree
+        run: |
+          set -euo pipefail
+          export RHMATH_LATEX_DIST="$RUNNER_TEMP/candidate-site"
+          "$RUNNER_TEMP/replay-venv/bin/python" -u scripts/test-rh-latex-browser.py --modules-only
+          "$RUNNER_TEMP/replay-venv/bin/python" -u scripts/test-rh-latex-browser.py --verify-matching-xdv --require-packed-wasm
+          python3 -B scripts/rh-siglum-preview-replay.py verify-site
+      - name: Install independent native font controls for the matched SDK differential
+        run: |
+          set -euo pipefail
+          python3 scripts/test-rhmath-ubuntu-apt.py
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_OS="$RUNNER_OS" python3 scripts/prepare-rhmath-ubuntu-apt.py
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=180 -o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 install -y texlive-xetex texlive-latex-extra texlive-fonts-recommended fonts-dejavu-core
+          xelatex --version
+          test -s "$(kpsewhich lmroman10-regular.otf)"
+          test -s /usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf
+      - name: Run the complete direct and controlled SDK differential on the exact replayed site assets
+        run: |
+          set -euo pipefail
+          export RHMATH_LATEX_DIST="$RUNNER_TEMP/candidate-site"
+          python3 -B scripts/test-rhmath-matched-sdk-transport.py
+          "$RUNNER_TEMP/replay-venv/bin/python" -B -u scripts/test-rh-siglum-replayed-sdk.py
+          python3 -B scripts/rh-siglum-preview-replay.py verify-site
+      - name: Preserve the matched SDK differential report (not release)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: siglum-matched-sdk-differential-not-release
+          path: ${{ runner.temp }}/rhmath-matched-sdk-differential-not-release.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Rehearse the complete candidate's Pages HTTP routes without cloud credentials
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/rh-pages-cli" --no-audit --no-fund wrangler@4.177.0
+          node scripts/test-rh-siglum-pages-readback.mjs "$RUNNER_TEMP/candidate-site" "$RUNNER_TEMP/rh-pages-cli/node_modules/.bin/wrangler"
+          python3 -B scripts/rh-siglum-preview-replay.py verify-site
+      - name: Seal the exact tested Pages tree for transfer (not release)
+        run: python3 -B scripts/rh-siglum-pages-handoff.py seal
+      - name: Preserve full verified Pages rehearsal (not release)
+        id: pages_handoff
+        uses: actions/upload-artifact@v4
+        with:
+          name: siglum-pages-handoff-not-release-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate-site/
+            ${{ runner.temp }}/rhmath-pages-handoff.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      - name: Record preview artifact ID only after all candidate tests succeed
+        id: replay_evidence
+        env:
+          PREVIEW_ARTIFACT: ${{ needs.differential.outputs.preview_artifact_id }}
+        run: 'printf "artifact_id=%s\n" "$PREVIEW_ARTIFACT" >> "$GITHUB_OUTPUT"'
+
+  pages-handoff-readback:
+    needs: replay
+    outputs:
+      artifact_id: ${{ steps.pages_evidence.outputs.artifact_id }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Require the exact same-run Pages artifact ID
+        env:
+          HANDOFF_ID: ${{ needs.replay.outputs.pages_handoff_id }}
+        run: '[[ "$HANDOFF_ID" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.replay.outputs.pages_handoff_id }}
+          # One validated ID; extract directly into the verified root.
+          merge-multiple: true
+          path: ${{ runner.temp }}/pages-handoff
+      - name: Verify transfer, rehearse actual Pages HTTP, and verify the complete tree again
+        run: |
+          set -euo pipefail
+          python3 -B scripts/test-rh-siglum-pages-handoff.py
+          python3 -B scripts/rh-siglum-pages-handoff.py verify "$RUNNER_TEMP/pages-handoff"
+          npm install --prefix "$RUNNER_TEMP/rh-pages-cli" --no-audit --no-fund wrangler@4.177.0
+          node scripts/test-rh-siglum-pages-readback.mjs "$RUNNER_TEMP/pages-handoff/candidate-site" "$RUNNER_TEMP/rh-pages-cli/node_modules/.bin/wrangler"
+          python3 -B scripts/rh-siglum-pages-handoff.py verify "$RUNNER_TEMP/pages-handoff"
+      - name: Record the independently reverified Pages artifact ID
+        id: pages_evidence
+        env:
+          HANDOFF_ID: ${{ needs.replay.outputs.pages_handoff_id }}
+        run: 'printf "artifact_id=%s\n" "$HANDOFF_ID" >> "$GITHUB_OUTPUT"'

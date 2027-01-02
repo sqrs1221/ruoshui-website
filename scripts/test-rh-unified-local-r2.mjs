@@ -72,21 +72,30 @@ try{
  });
  await mf.ready;
  if(preview){
-  // dispatchFetch is local workerd dispatch, not a DNS or public HTTP request.
-  // Do not proxy static files or relax the exact-origin/pin checks.
-  const localFetch=(url,init)=>mf.dispatchFetch(url,init);
+  // dispatchFetch passes the requested URL to workerd but returns its synthetic
+  // Response with an empty .url. Supply only that missing metadata in this
+  // local adapter; native HTTP readback still demands the actual response URL.
+  async function localPreviewFetch(url,init){
+   assert.equal(new URL(url).origin,PREVIEW_ORIGIN);
+   assert.equal(init.redirect,'error');
+   const response=await mf.dispatchFetch(url,init);
+   if(response.url===''&&!response.redirected){
+    Object.defineProperty(response,'url',{value:url});
+   }
+   return response;
+  }
   const bucket=await mf.getR2Bucket('RHMATH_BUSYTEXT_PREVIEW_ASSETS');
   const baseline=await mf.getR2Bucket('RHMATH_BUSYTEXT_ASSETS');
   const reportUrl=PREVIEW_ORIGIN+PREFIX+'rhmath-chinese-overlay.json';
   const wrapperUrl=PREVIEW_ORIGIN+PREFIX+'busytex_biber.js';
   const wrapper=plan.objects.find(x=>x.name==='busytex_biber.js');
   async function status(url,expected){
-   const response=await localFetch(url,{redirect:'error'});
+   const response=await mf.dispatchFetch(url,{redirect:'error'});
    try{assert.equal(response.status,expected,url)}finally{await response.body?.cancel()}
   }
   await status(reportUrl,503);
   for(const item of plan.objects)await install(bucket,item);
-  const report=await verifyCapacityPreviewRemote(PREVIEW_ORIGIN,localFetch);
+  const report=await verifyCapacityPreviewRemote(PREVIEW_ORIGIN,localPreviewFetch);
   assert.deepEqual(report,{release:CAPACITY_PREVIEW_RELEASE,totalBytes:plan.totalBytes,assets:16,wrapperRangeVerified:true});
   await status('https://rhmath.pages.dev'+PREFIX+'busytex_biber.js',404);
   assert.equal(await baseline.head(wrapper.key),null);

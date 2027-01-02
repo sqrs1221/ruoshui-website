@@ -194,8 +194,20 @@ async function testReleaseReadback(){
   await assert.rejects(()=>verifyAsset(exam,expected,run(redirect(target))),/redirect/);
   assert.deepEqual(calls,[ORIGIN+'/exam-ai/']);
  }
- assert.equal(RELEASE_ASSETS.length,34);assert.equal(new Set(RELEASE_ASSETS).size,34);
- console.log('正式资源读回契约：34 项固定资源、同域规范化、越域拒绝、字节错误、截断、MIME、nosniff、响应身份及重试模拟通过');
+ const toolbox='toolbox/index.html',toolboxModule='toolbox/toolbox.js';
+ const toolboxHtml=Buffer.from('<h1>通用工具箱</h1><script type="module" src="/toolbox/toolbox.js"></script>');
+ const moduleBytes=Buffer.from('export const loaded=true;');
+ calls.length=0;
+ assert.deepEqual(await verifyAsset(toolbox,toolboxHtml,run(response(toolboxHtml))),{file:toolbox,bytes:toolboxHtml.length});
+ assert.deepEqual(await verifyAsset(toolboxModule,moduleBytes,run(response(moduleBytes,{headers:{'content-type':'text/javascript'}}))),{file:toolboxModule,bytes:moduleBytes.length});
+ assert.deepEqual(calls,[ORIGIN+'/toolbox/',ORIGIN+'/toolbox/toolbox.js']);
+ await assert.rejects(()=>verifyAsset(toolbox,toolboxHtml,run(response(undefined,{status:404}))),/response/);
+ await assert.rejects(()=>verifyAsset(toolbox,toolboxHtml,run(redirect('/toolbox/index.html'))),/redirect/);
+ await assert.rejects(()=>verifyAsset(toolbox,toolboxHtml,run(response(Buffer.alloc(toolboxHtml.length,32)))),/bytes/);
+ await assert.rejects(()=>verifyAsset(toolboxModule,moduleBytes,run(response(toolboxHtml))),/content type/);
+ await assert.rejects(()=>verifyAsset(toolboxModule,moduleBytes,run(response(Buffer.alloc(moduleBytes.length,32),{headers:{'content-type':'text/javascript'}}))),/bytes/);
+ assert.equal(RELEASE_ASSETS.length,36);assert.equal(new Set(RELEASE_ASSETS).size,36);
+ console.log('正式资源读回契约：36 项固定资源（含百宝箱入口和脚本）、同域规范化、越域拒绝、字节错误、截断、MIME、nosniff、响应身份及重试模拟通过');
 }
 await testReleaseReadback();
 
@@ -312,6 +324,18 @@ jobs:
    assert.match(source,/curl --proto '=https' --connect-timeout 10 --max-time 30 -sS -o \/tmp\/rhmath\.json/);
    return code;
   }
+  function verifyStaticQualification(source){
+    const begin=source.indexOf('- name: Verify independently bundled corpus');
+    const end=source.indexOf('- name: Verify LaTeX assets before production authorization',begin);
+    assert.ok(begin>source.indexOf('- name: Build and validate website')&&end>begin&&end<source.indexOf('- name: Verify account authorization and production project'));
+    const step=source.slice(begin,end);
+    assert.ok(step.includes('node scripts/test-rh-production-content.mjs'));
+    assert.ok(step.includes('node scripts/verify-rh-production-content.mjs dist-rh "$GITHUB_SHA"'));
+    assert.doesNotMatch(step,/continue-on-error|\bif:|\|\|/);
+    verifyProductionTriggerCoverage(source,['scripts/verify-rh-production-content.mjs','scripts/test-rh-production-content.mjs']);
+  }
+  verifyStaticQualification(source);
+  assert.throws(()=>verifyStaticQualification(source.replace('node scripts/verify-rh-production-content.mjs dist-rh','node scripts/verify-rh-production-content.mjs other-dir')));
   const credentialCode=verifyProductionDelivery(source);
   for(const path of productionTriggerPaths)
    assert.throws(()=>verifyProductionDelivery(source.replace("      - '"+path+"'\n",'')));
@@ -384,7 +408,67 @@ jobs:
   assert.throws(()=>verifyIntegrationTrigger(acceptance.replace("      - 'ruoshui/integration-*'","      - 'ruoshui/integration-obsolete'")));
   assert.throws(()=>verifyIntegrationTrigger(acceptance.replace("      - 'ruoshui/integration-*'","      - 'ruoshui/integration-*'\n      - '!ruoshui/integration-release-*'")));
   assert.throws(()=>verifyIntegrationTrigger(acceptance.replaceAll("      - 'scripts/ruoshui-release-readback.mjs'\n","")));
-  assert.match(acceptance,/^on:\s*\n\s+workflow_call:\s*\n\s+workflow_dispatch:/m);
+  function verifyMatchedRehearsal(workflow, caller){
+    assert.match(workflow,/^on:\n  workflow_call:\n    inputs:\n      matched_preview_artifact_id:\n        description: [^\n]+\n        type: string\n        default: ''\n  workflow_dispatch:/m);
+    assert.equal((workflow.match(/artifact-ids: \$\{\{ inputs\.matched_preview_artifact_id \}\}/g)||[]).length,2);
+    assert.equal((workflow.match(/rh-siglum-preview-replay\.py replay/g)||[]).length,2);
+    assert.match(workflow,/--smoke --require-packed-wasm/);
+    assert.match(workflow,/--verify-matching-xdv --require-packed-wasm/);
+    assert.match(workflow,/test-rh-siglum-replayed-sdk\.py/);
+    assert.doesNotMatch(workflow,/run-id:|github-token:/);
+    assert.match(caller,/^  formal-rehearsal:\n    needs: differential\n(?:    #[^\n]*\n)*    uses: \.\/\.github\/workflows\/rhmath-main-latex-acceptance\.yml\n    with:\n      matched_preview_artifact_id: \$\{\{ needs\.differential\.outputs\.replayed_preview_artifact_id \|\| 'missing' \}\}$/m);
+    assert.doesNotMatch(caller,/secrets\s*:|CLOUDFLARE_API_TOKEN|continue-on-error:\s*true/);
+  }
+  function verifyBrowserPreviewRoots(workflow){
+    const browser=workflow.split('\n  browser:\n')[1].split('\n  sdk-font-differential:')[0];
+    const path="          RHMATH_LATEX_DIST: "+'$'+"{{ inputs.matched_preview_artifact_id != '' && format('{0}/replayed-workbench', runner.temp) || 'dist-rh-latex' }}";
+    for(const script of ['test-rh-latex-xz-browser.py','test-rhmath-platform-project-browser.py','test-rhmath-ai-exam-browser.py']){
+      const steps=browser.split(/\n      - /).filter(step=>step.includes('/scripts/'+script)||step.includes(' scripts/'+script));
+      assert.equal(steps.length,1,script);
+      assert.ok(steps[0].split('\n').includes(path),script+' must test the same replay root or use the default dist');
+    }
+  }
+  verifyBrowserPreviewRoots(acceptance);
+  const xzStep=acceptance.indexOf('      - name: Real same-origin XZ');
+  assert.throws(()=>verifyBrowserPreviewRoots(acceptance.slice(0,xzStep)+acceptance.slice(xzStep).replace('/replayed-workbench','/fresh-workbench')));
+  const matchedCaller=await readFile(resolve('.github/workflows/rhmath-siglum-icu-candidate.yml'),'utf8');
+  verifyMatchedRehearsal(acceptance,matchedCaller);
+  const candidateTransfer=await readFile(resolve('.github/workflows/rhmath-siglum-icu-source.yml'),'utf8');
+  function directExactArtifact(workflow, selector, directory, count){
+    const artifact='artifact-ids: '+'$'+'{{ '+selector+' }}';
+    const blocks=workflow.split(/\n      - /).filter(step=>step.includes(artifact));
+    assert.equal(blocks.length,count);
+    for(const step of blocks){
+      assert.match(step,/uses: actions\/download-artifact@v4/);
+      assert.match(step,/\n          merge-multiple: true\n/);
+      assert.ok(step.split('\n').includes('          path: '+'$'+'{{ runner.temp }}/'+directory));
+      assert.doesNotMatch(step,/\n          (name|pattern|run-id|github-token):/);
+    }
+  }
+  directExactArtifact(acceptance,'inputs.matched_preview_artifact_id','downloaded-preview',2);
+  directExactArtifact(candidateTransfer,'needs.replay.outputs.pages_handoff_id','pages-handoff',1);
+  const verifiedPagesSelector='needs.differential.outputs.verified_pages_artifact_id';
+  const formalPreviewSelector='needs.differential.outputs.replayed_preview_artifact_id';
+  assert.match(candidateTransfer,/verified_pages_artifact_id:[\s\S]+?value: \$\{\{ jobs\.pages-handoff-readback\.outputs\.artifact_id \}\}/);
+  assert.match(candidateTransfer,/pages-handoff-readback:\n    needs: replay\n    outputs:\n      artifact_id: \$\{\{ steps\.pages_evidence\.outputs\.artifact_id \}\}/);
+  function reconcileEvidence(workflow){
+    const [,job]=workflow.split('\n  reconcile-candidate-evidence:\n');
+    assert.ok(job);
+    assert.match(job,/^    needs: \[differential, formal-rehearsal\]$/m);
+    assert.match(job,/rh-siglum-pages-handoff\.py verify-pair "\$RUNNER_TEMP\/formal-preview" "\$RUNNER_TEMP\/pages-handoff"$/m);
+    assert.doesNotMatch(job,/secrets\.|deploy|continue-on-error|always\(/);
+    assert.ok(job.includes('node scripts/verify-rh-production-content.mjs "$RUNNER_TEMP/pages-handoff/candidate-site" "$GITHUB_SHA"'));
+    directExactArtifact(job,verifiedPagesSelector,'pages-handoff',1);
+    directExactArtifact(job,formalPreviewSelector,'formal-preview',1);
+  }
+  reconcileEvidence(matchedCaller);
+  assert.throws(()=>reconcileEvidence(matchedCaller.replace('needs: [differential, formal-rehearsal]','needs: differential')));
+  assert.throws(()=>reconcileEvidence(matchedCaller.replace('artifact-ids: '+'$'+'{{ '+verifiedPagesSelector+' }}','name: old-pages-artifact')));
+  assert.throws(()=>directExactArtifact(acceptance.replace('merge-multiple: true','merge-multiple: false'),'inputs.matched_preview_artifact_id','downloaded-preview',2));
+  assert.throws(()=>directExactArtifact(candidateTransfer.replace('path: '+'$'+'{{ runner.temp }}/pages-handoff','pattern: *'),'needs.replay.outputs.pages_handoff_id','pages-handoff',1));
+  assert.throws(()=>verifyMatchedRehearsal(acceptance.replace("default: ''","default: 'latest'"),matchedCaller));
+  assert.throws(()=>verifyMatchedRehearsal(acceptance,matchedCaller.replace("|| 'missing'","|| ''")));
+  assert.throws(()=>verifyMatchedRehearsal(acceptance.replace('artifact-ids:','run-id:'),matchedCaller));
   assert.match(acceptance,/^  short-link-browser:\s*\n\s+uses: \.\/\.github\/workflows\/ruoshui-short-links-browser\.yml$/m);
   const shortBrowser=await readFile(resolve('.github/workflows/ruoshui-short-links-browser.yml'),'utf8');
   function verifyShortBrowserApt(workflow){

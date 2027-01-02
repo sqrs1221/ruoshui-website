@@ -437,3 +437,85 @@ const unique=await lookupCountry('1.0.0.3',async()=>query4);
 assert.equal(unique.status,'matched');assert.equal(unique.countryCode,'AU');assert.equal(unique.conflictingRanges,1);
 }
 console.log('2352 regional postal records, IPv4/IPv6 parsing, strict audit, query conflict isolation and local geolocation passed.');
+
+// Public input edge cases verified with independent expected results.
+// Finite boundary conversions, absolute zero and actual overflow.
+for(const [from,zero] of Object.entries({C:-273.15,F:-459.67,K:0})){
+ for(const [to,target] of Object.entries({C:-273.15,F:-459.67,K:0})){
+  assert.equal(await execute('temperature',[String(zero),from,to]),String(target));
+  await assert.rejects(execute('temperature',[String(zero-1e-10),from,to]),/低于绝对零度/);
+ }
+ assert.equal(await execute('temperature',['1e308',from,from]),'1e+308');
+}
+for(const [value,from,to,target] of [
+ ['1e308','F','C',5.555555555555556e307],
+ ['9e307','C','F',1.62e308],
+ ['9e307','K','F',1.62e308],
+ ['212','F','K',373.15],
+ ['-40','F','C',-40],
+ ['-40','C','F',-40],
+ ['32.00000000000001','F','C',3.947459643111668e-15]
+]){
+ const got=Number(await execute('temperature',[value,from,to]));
+ assert.ok(Number.isFinite(got)&&Math.abs(got/target-1)<1e-14,[value,from,to,got]);
+}
+await assert.rejects(execute('temperature',['1e308','C','F']),/换算结果超出可表示范围/);
+await assert.rejects(execute('temperature',['1e308','K','F']),/换算结果超出可表示范围/);
+assert.equal(await execute('length',['1e308','mi','mi']),'1e+308');
+assert.equal(await execute('length',['1e308','mi','km']),'1.609344e+308');
+assert.equal(JSON.parse(await execute('partition-plan',['0.3','0.1,0.2'])).remainingGiB,0);
+assert.equal(JSON.parse(await execute('partition-plan',['0.300000001','0.1,0.2'])).remainingGiB,1e-9);
+await assert.rejects(execute('partition-plan',['0.299999999','0.1,0.2']),/超过总容量/);
+assert.equal(JSON.parse(await execute('timestamp-inverse',['2000-02-29T01:02:03.004+08:00'])).milliseconds,951757323004);
+for(const invalid of ['1900-02-29T12:00:00Z','2025-02-29T12:00:00Z','2026-01-01T24:00:00Z','2026-01-01T00:00:00.1234Z','2026-01-01T00:00:00Z\n'])
+ await assert.rejects(execute('timestamp-inverse',[invalid]));
+await assert.rejects(execute('date-add',['0000-01-01','-1']),/四位年份/);
+await assert.rejects(execute('date-add',['9999-12-31','1']),/四位年份/);
+assert.equal(await execute('date-add',['9999-12-30','1']),'9999-12-31');
+const shrink=JSON.parse(await execute('json-diff',['[1,2,3,4]','[1]']));
+const arr=[1,2,3,4];
+for(const step of shrink){const index=Number(step.path.slice(1));assert.equal(step.op,'remove');assert.ok(index<arr.length);arr.splice(index,1)}
+assert.deepEqual(arr,[1]);
+assert.deepEqual(JSON.parse(await execute('json-diff',['[]','[1,2]'])),[{op:'add',path:'/0',value:1},{op:'add',path:'/1',value:2}]);
+console.log('日期边界、分区十进制精度、单位溢出与可执行 JSON 数组补丁回归通过。');
+
+import {screenCaptureError} from '../cloudflare-rh/public/toolbox/toolbox-video.js';
+assert.match(screenCaptureError(new DOMException('Not supported','NotSupportedError')),/支持屏幕共享的桌面浏览器/);
+assert.match(screenCaptureError(new DOMException('Permission denied','NotAllowedError')),/未授权录屏/);
+assert.match(screenCaptureError(new DOMException('Capture blocked','NotReadableError')),/屏幕录制权限/);
+assert.match(screenCaptureError({name:'toString'}),/录屏未能启动/);
+
+assert.match(await execute('bmi',['1e308','1e155']),/^0[.]01 /);
+assert.ok(Math.abs(parseFloat(await execute('bmi',['1e-310','1e-160']))/1e10-1)<1e-12);
+assert.match(await execute('bmi',['65','1.70']),/^22[.]49 /);
+await assert.rejects(execute('bmi',['1e308','1e-155']),/计算结果超出可表示范围/);
+const largeContribution=JSON.parse(await execute('social-contribution',['1e308','1e308','50','100']));
+assert.equal(largeContribution.personal,5e307);
+assert.equal(largeContribution.employer,1e308);
+assert.equal(largeContribution.remainingBeforeTax,5e307);
+assert.equal(JSON.parse(await execute('social-contribution',['2000','1001','12.5','0'])).personal,125.13);
+for (const id of ['mortgage','mortgage-principal']) {
+ const zero=JSON.parse(await execute(id,['1e308','3','0']));
+ assert.equal(zero.interest,0);
+ assert.equal(zero.total,1e308);
+ const one=JSON.parse(await execute(id,['1200','1','12']));
+ assert.equal(one.interest,12);
+ assert.equal(one.total,1212);
+ await assert.rejects(execute(id,['1e308','2','1200']),/计算结果超出可表示范围/);
+}
+
+for (const [input,unit,ms] of [
+ ['1.001','s',1001],['-1.001','s',-1001],['1.001e0','s',1001],['.001999','s',1],
+ ['-.0009','s',0],['1001.9','ms',1001],['-1.001e3','ms',-1001],
+ ['8640000000000.000','s',8640000000000000],
+ ['-8640000000000000','ms',-8640000000000000]
+]) {
+ const iso=await execute('timestamp',[input,unit]);
+ assert.equal(iso,new Date(ms).toISOString(),input);
+ assert.equal(JSON.parse(await execute('timestamp-inverse',[iso])).milliseconds,ms,input);
+}
+for(const [input,unit] of [['8640000000000.0001','s'],['-8640000000000000.1','ms'],['1e9999','s']])
+ await assert.rejects(execute('timestamp',[input,unit]),/时间戳超出日期范围/);
+for(const invalid of ['+010000-02-30T00:00Z','-000001-02-29T00:00Z','-000000-01-01T00:00Z'])
+ await assert.rejects(execute('timestamp-inverse',[invalid]),/日期无效/);
+assert.equal(JSON.parse(await execute('timestamp-inverse',['+010000-02-29T00:00Z'])).milliseconds,Date.UTC(10000,1,29));

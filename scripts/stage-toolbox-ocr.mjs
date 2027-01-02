@@ -13,7 +13,8 @@ const packages=[
  ['@tesseract.js-data/chi_sim','1.0.0',[['4.0.0_best_int/chi_sim.traineddata.gz','chi_sim.traineddata.gz'],['README.md','chi_sim.README.md']]],
  ['opencc-js','1.0.5',[['dist/esm/full.js','opencc.mjs'],['LICENSE','opencc.LICENSE']]],
  ['pinyin-pro','3.26.0',[['dist/index.mjs','pinyin.mjs'],['LICENSE','pinyin.LICENSE']]],
- ['js-yaml','5.5.0',[['dist/js-yaml.mjs','yaml.mjs'],['LICENSE','yaml.LICENSE']]]
+ ['js-yaml','5.5.0',[['dist/js-yaml.mjs','yaml.mjs'],['LICENSE','yaml.LICENSE']]],
+ ['jsqr','1.4.0',[['dist/jsQR.js','jsqr.js'],['LICENSE','jsqr.LICENSE']]]
 ];
 function run(cmd,args,cwd){
  const r=spawnSync(cmd,args,{cwd,maxBuffer:64*1024*1024,timeout:180000,encoding:null});
@@ -23,6 +24,7 @@ export async function stageToolboxOcr(dest){
  const temp=await mkdtemp(join(tmpdir(),'rh-ocr-'));await mkdir(dest,{recursive:true});
  try{
   const manifest={schema:1,packages:{},assets:{}};
+  const pinnedQr='sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A==';
   for(const [name,version,files] of packages){
    const [meta]=JSON.parse(run('npm',['pack',name+'@'+version,'--ignore-scripts','--json','--registry=https://registry.npmjs.org'],temp).toString('utf8'));
    const filename=name.replace(/^@/,'').replace('/','-')+'-'+version+'.tgz';
@@ -30,7 +32,7 @@ export async function stageToolboxOcr(dest){
    const published=JSON.parse(run('npm',['view',name+'@'+version,'dist.integrity','--json','--registry=https://registry.npmjs.org'],temp).toString('utf8'));
    if(typeof published!=='string'||!/^sha512-[A-Za-z0-9+/=]+$/.test(published)||meta.integrity!==published)throw Error('npm归档摘要不一致：'+name+'@'+version);
    const tar=join(temp,meta.filename),bytes=await readFile(tar),integrity='sha512-'+createHash('sha512').update(bytes).digest('base64');
-   if(integrity!==meta.integrity)throw Error('OCR npm归档完整性不一致');
+   if(integrity!==meta.integrity||name==='jsqr'&&integrity!==pinnedQr)throw Error('工具箱 npm 归档完整性不一致');
    manifest.packages[name]={version,integrity};
    const members=new Set(run('tar',['-tzf',tar],temp).toString('utf8').split('\n'));
    const pkg=JSON.parse(run('tar',['-xOzf',tar,'package/package.json'],temp).toString('utf8'));if(pkg.name!==name||pkg.version!==version)throw Error('归档内package.json身份不一致：'+name);

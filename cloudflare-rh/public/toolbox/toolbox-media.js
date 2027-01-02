@@ -55,14 +55,43 @@ async function qrImage(value,scale,fg='#000000',bg='#FFFFFF'){
  for(let y=0;y<m.length;y++)for(let z=0;z<m.length;z++)if(m[y][z])x.fillRect((z+4)*k,(y+4)*k,k,k);
  return file(await png(c),'rhmath-qr.png');
 }
+function qrFallback(image){
+ // Keep decoding off the UI thread; downsample very large accepted images.
+ const ratio=Math.min(1,1600/Math.max(image.width,image.height));
+ const w=Math.max(1,Math.round(image.width*ratio)),h=Math.max(1,Math.round(image.height*ratio));
+ const c=canvas(w,h);let pixels;
+ try{
+  const ctx=c.getContext('2d',{willReadFrequently:true});ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);
+  ctx.drawImage(image,0,0,w,h);pixels=ctx.getImageData(0,0,w,h).data;
+ }finally{c.width=c.height=1}
+ return new Promise((resolve,reject)=>{
+  const worker=new Worker(new URL('./toolbox-qr-worker.js',import.meta.url));
+  let done=false;const finish=(error,values)=>{if(done)return;done=true;clearTimeout(timer);worker.terminate();error?reject(Error(error)):resolve(values)};
+  const timer=setTimeout(()=>finish('本机二维码识别超时，请裁剪二维码后重试'),5000);
+  worker.onmessage=({data})=>data?.ok?finish(null,data.values):finish(data?.error||'本机二维码识别失败');
+  worker.onerror=()=>finish('本机二维码识别资源未能加载');
+  try{worker.postMessage({pixels,w,h},[pixels.buffer])}catch{finish('无法将图片交给本机二维码识别线程')}
+ })
+}
 export async function processMedia(id,values){
  if(id==='qr-generate')return [await qrImage(values[0],values[1])];
  if(id==='qr-style')return [await qrImage(...values)];
  if(id==='qr-card'){const [name,tel,email,scale]=values;for(const s of [name,tel,email])if(/[\r\n]/.test(s))fail('名片字段不得换行');if(!name.trim())fail('请输入姓名');const esc=s=>s.replaceAll('\\','\\\\').replaceAll(';','\\;').replaceAll(',','\\,');return [await qrImage('BEGIN:VCARD\r\nVERSION:3.0\r\nN:'+esc(name)+';;;;\r\nFN:'+esc(name)+'\r\n'+(tel?'TEL:'+esc(tel)+'\r\n':'')+(email?'EMAIL:'+esc(email)+'\r\n':'')+'END:VCARD',scale)]}
  if(id==='qr-scan'){
   const f=inputFile(values[0],['image/png','image/jpeg','image/webp','image/bmp']);
-  if(typeof BarcodeDetector==='undefined'||!(await BarcodeDetector.getSupportedFormats()).includes('qr_code'))fail('本浏览器没有二维码识别接口，请使用支持 BarcodeDetector 的浏览器');
-  const im=await createImageBitmap(f);try{if(im.width*im.height>8000000)fail('图片像素超限');const codes=await new BarcodeDetector({formats:['qr_code']}).detect(im);if(!codes.length)fail('未检测到二维码');return [file(new Blob([JSON.stringify(codes.map(c=>c.rawValue),null,2)],{type:'application/json'}),'rhmath-qr-result.json')]}finally{im.close()}
+  const im=await createImageBitmap(f);
+  try{
+   if(im.width*im.height>8000000)fail('图片像素超限');
+   let values=[];
+   try{
+    if(typeof BarcodeDetector!=='undefined'&&(await BarcodeDetector.getSupportedFormats()).includes('qr_code')){
+     values=(await new BarcodeDetector({formats:['qr_code']}).detect(im)).map(c=>c.rawValue);
+    }
+   }catch{/* The bounded local decoder is independent of the native API. */}
+   if(!values.length)values=await qrFallback(im);
+   if(!values.length)fail('未检测到二维码，请尝试裁剪或换用更清晰的图片');
+   return [file(new Blob([JSON.stringify(values,null,2)],{type:'application/json'}),'rhmath-qr-result.json')]
+  }finally{im.close()}
  }
  if(id==='gif-compose'){
   const [files,a,b,d,l]=values,w=integer(a,1,1024),h=integer(b,1,1024),delay=integer(d,20,10000),loop=integer(l,0,65535);

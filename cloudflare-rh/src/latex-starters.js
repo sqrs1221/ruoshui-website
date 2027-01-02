@@ -70,7 +70,11 @@ const sources={
 \begin{thebibliography}{9}
 \bibitem{example} 示例文献，请替换为实际来源。
 \end{thebibliography}`),files:[['sections/proof.tex',proof]]}),
- book:()=>({engine:'pdflatex',main:wrap('book',String.raw`\title{数学讲义}
+ book:()=>({engine:'pdflatex',main:wrap('book',String.raw`% CJKutf8 活动字符不进入页眉标记；目录仍保留完整的中文标题。
+\pagestyle{plain}
+\renewcommand{\chaptermark}[1]{}
+\renewcommand{\sectionmark}[1]{}
+\title{数学讲义}
 \author{作者}
 \date{}
 \maketitle

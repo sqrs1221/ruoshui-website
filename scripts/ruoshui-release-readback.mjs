@@ -8,6 +8,7 @@ export const RELEASE_ASSETS=Object.freeze([
  'personal-workspace.html','personal-workspace.css','personal-workspace.mjs',
  'personal-file-refs.mjs','personal-model-profile.mjs','ruoshui-tool-registry.mjs',
  'ruoshui-personal-core.mjs','ruoshui-model-profile.mjs','ruoshui-ai-endpoint.mjs',
+ 'toolbox/index.html','toolbox/toolbox.js',
  'toolbox/short-links.html','toolbox/short-links.js','toolbox/short-links-core.mjs',
  'toolbox/short-links-qr.mjs','toolbox/short-links-challenge.mjs',
  'toolbox/vendor/qrcode-generator.mjs','toolbox/short-links-review.html',
@@ -90,7 +91,7 @@ async function main(){
   const result=await verifyAssetWithRetry(file,await readFile(path));
   console.log('PASS exact deployed asset:',result.file,result.bytes);
  }
- console.log('All fixed workspace, short link and flagship assets verified:',RELEASE_ASSETS.length);
+ console.log('All fixed toolbox, workspace, short link and flagship assets verified:',RELEASE_ASSETS.length);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  main().catch(error=>{console.error(error.message);process.exitCode=1});

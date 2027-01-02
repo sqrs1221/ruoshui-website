@@ -1,6 +1,11 @@
 name: RHMath main-site LaTeX browser acceptance
 on:
   workflow_call:
+    inputs:
+      matched_preview_artifact_id:
+        description: Same-run reviewed preview only; blank preserves the production acceptance path.
+        type: string
+        default: ''
   workflow_dispatch:
   push:
     branches: [main]
@@ -319,7 +324,30 @@ jobs:
       - name: Stage only the main-site LaTeX compiler
         env:
           RHMATH_LATEX_ASSET_CACHE: ${{ runner.temp }}/rhmath-latex-assets
-        run: node scripts/build-rh-latex.mjs dist-rh-latex
+          MATCHED_PREVIEW: ${{ inputs.matched_preview_artifact_id }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$MATCHED_PREVIEW" ]]; then
+            [[ "$MATCHED_PREVIEW" =~ ^[1-9][0-9]*$ ]]
+            node scripts/build-rh-latex.mjs "$RUNNER_TEMP/fresh-workbench"
+          else
+            node scripts/build-rh-latex.mjs dist-rh-latex
+          fi
+      - name: Download the exact same-run preview by artifact ID
+        if: ${{ inputs.matched_preview_artifact_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.matched_preview_artifact_id }}
+          # One validated ID; extract directly into the verified root.
+          merge-multiple: true
+          path: ${{ runner.temp }}/downloaded-preview
+      - name: Independently replay and verify the preview (not release)
+        if: ${{ inputs.matched_preview_artifact_id != '' }}
+        id: matched_replay
+        run: |
+          set -euo pipefail
+          python3 -B scripts/rh-siglum-preview-replay.py replay
+          python3 -B scripts/rh-siglum-preview-replay.py verify
       - name: Install browser and PDF text validation tools
         id: install_browser
         run: |
@@ -338,11 +366,14 @@ jobs:
           /tmp/rhmath-latex-e2e/bin/python -u scripts/test-sculta-browser.py dist-sculta
       - name: Real same-origin XZ WASM decompression under strict CSP
         if: ${{ !cancelled() && steps.install_browser.outcome == 'success' }}
+        env:
+          RHMATH_LATEX_DIST: ${{ inputs.matched_preview_artifact_id != '' && format('{0}/replayed-workbench', runner.temp) || 'dist-rh-latex' }}
         run: /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-xz-browser.py
       - name: Shared project local browser acceptance (no production credentials)
         id: shared_project
         if: ${{ !cancelled() && steps.install_browser.outcome == 'success' }}
         env:
+          RHMATH_LATEX_DIST: ${{ inputs.matched_preview_artifact_id != '' && format('{0}/replayed-workbench', runner.temp) || 'dist-rh-latex' }}
           RHMATH_PUBLICATION_REFERENCE_OUTPUT: ${{ runner.temp }}/rhmath-publication-reference
         run: /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rhmath-platform-project-browser.py
       - name: Seal browser evidence to current checkout, run and attempt
@@ -363,17 +394,41 @@ jobs:
       - name: AI exam browser fixture acceptance (no production credentials)
         if: ${{ !cancelled() && steps.install_browser.outcome == 'success' }}
         env:
+          RHMATH_LATEX_DIST: ${{ inputs.matched_preview_artifact_id != '' && format('{0}/replayed-workbench', runner.temp) || 'dist-rh-latex' }}
           RHMATH_PUBLICATION_REFERENCE_INPUT: ${{ runner.temp }}/rhmath-publication-reference
         run: /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rhmath-ai-exam-browser.py
       - name: Real browser module isolation and independent tools
         if: ${{ !cancelled() && steps.install_browser.outcome == 'success' }}
+        env:
+          RHMATH_LATEX_DIST: ${{ inputs.matched_preview_artifact_id != '' && format('{0}/replayed-workbench', runner.temp) || 'dist-rh-latex' }}
         run: /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-browser.py --modules-only
       - name: Independent engine and lifecycle probes (no production credentials)
         if: ${{ !cancelled() && steps.install_browser.outcome == 'success' }}
-        run: /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-browser.py --smoke
+        env:
+          MATCHED_PREVIEW: ${{ inputs.matched_preview_artifact_id }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$MATCHED_PREVIEW" ]]; then
+            export RHMATH_LATEX_DIST="$RUNNER_TEMP/replayed-workbench"
+            /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-browser.py --smoke --require-packed-wasm
+          else
+            /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-browser.py --smoke
+          fi
       - name: Real browser PDF and project acceptance (no production credentials)
         if: ${{ !cancelled() && steps.install_browser.outcome == 'success' }}
-        run: /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-browser.py
+        env:
+          MATCHED_PREVIEW: ${{ inputs.matched_preview_artifact_id }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$MATCHED_PREVIEW" ]]; then
+            export RHMATH_LATEX_DIST="$RUNNER_TEMP/replayed-workbench"
+            /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-browser.py --verify-matching-xdv --require-packed-wasm
+          else
+            /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-browser.py
+          fi
+      - name: Recheck the sealed browser preview after the complete suite
+        if: ${{ !cancelled() && steps.matched_replay.outcome == 'success' }}
+        run: python3 -B scripts/rh-siglum-preview-replay.py verify
   sdk-font-differential:
     needs: preflight
     runs-on: ubuntu-24.04
@@ -397,7 +452,30 @@ jobs:
       - name: Stage only the main-site LaTeX compiler
         env:
           RHMATH_LATEX_ASSET_CACHE: ${{ runner.temp }}/rhmath-latex-assets
-        run: node scripts/build-rh-latex.mjs dist-rh-latex
+          MATCHED_PREVIEW: ${{ inputs.matched_preview_artifact_id }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$MATCHED_PREVIEW" ]]; then
+            [[ "$MATCHED_PREVIEW" =~ ^[1-9][0-9]*$ ]]
+            node scripts/build-rh-latex.mjs "$RUNNER_TEMP/fresh-workbench"
+          else
+            node scripts/build-rh-latex.mjs dist-rh-latex
+          fi
+      - name: Download the exact same-run preview by artifact ID
+        if: ${{ inputs.matched_preview_artifact_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.matched_preview_artifact_id }}
+          # One validated ID; extract directly into the verified root.
+          merge-multiple: true
+          path: ${{ runner.temp }}/downloaded-preview
+      - name: Independently replay and verify the preview (not release)
+        if: ${{ inputs.matched_preview_artifact_id != '' }}
+        id: matched_replay
+        run: |
+          set -euo pipefail
+          python3 -B scripts/rh-siglum-preview-replay.py replay
+          python3 -B scripts/rh-siglum-preview-replay.py verify
       - name: Install independent SDK and native font differential dependencies
         id: sdk_dependencies
         timeout-minutes: 35
@@ -415,15 +493,26 @@ jobs:
           /tmp/rhmath-latex-e2e/bin/playwright install --with-deps chromium
       - name: Independent direct SDK font and engine differential (no production credentials)
         if: ${{ !cancelled() && steps.sdk_dependencies.outcome == 'success' }}
+        env:
+          MATCHED_PREVIEW: ${{ inputs.matched_preview_artifact_id }}
         run: |
-          node scripts/test-rh-latex-sdk-probe.mjs dist-rh-latex
-          /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-sdk-probe.py
+          set -euo pipefail
+          if [[ -n "$MATCHED_PREVIEW" ]]; then
+            export RHMATH_LATEX_DIST="$RUNNER_TEMP/replayed-workbench"
+            /tmp/rhmath-latex-e2e/bin/python -B -u scripts/test-rh-siglum-replayed-sdk.py
+          else
+            node scripts/test-rh-latex-sdk-probe.mjs dist-rh-latex
+            /tmp/rhmath-latex-e2e/bin/python -u scripts/test-rh-latex-sdk-probe.py
+          fi
+      - name: Recheck the sealed SDK preview after the complete differential
+        if: ${{ !cancelled() && steps.matched_replay.outcome == 'success' }}
+        run: python3 -B scripts/rh-siglum-preview-replay.py verify
       - name: Preserve direct SDK diagnostic evidence
         if: ${{ !cancelled() && steps.sdk_dependencies.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: rhmath-sdk-font-differential
-          path: ${{ runner.temp }}/rhmath-sdk-probe.json
+          name: ${{ inputs.matched_preview_artifact_id != '' && 'rhmath-formal-matched-sdk-rehearsal-not-release' || 'rhmath-sdk-font-differential' }}
+          path: ${{ format('{0}/{1}', runner.temp, inputs.matched_preview_artifact_id != '' && 'rhmath-matched-sdk-differential-not-release.json' || 'rhmath-sdk-probe.json') }}
           if-no-files-found: error
           retention-days: 14
   native-publication:

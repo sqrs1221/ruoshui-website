@@ -102,6 +102,42 @@ def main(root):
 
 FORMAT_BLOB="d5c9a4512be67001c1ef6a3b9a648b805214deae"
 
+OVERLAY_BLOB="dbad252102bbb4689412fd4540bfb60a3dc9d985"
+OVERLAY_DOWNLOAD = '''        # The TeX Live archive serves its package files to curl.
+        with Popen([
+            'curl', '--fail', '--silent', '--show-error', '--location',
+            '--max-time', '30', '--', pin['url'],
+        ], stdout=PIPE) as download:
+            contents = download.stdout.read(size + 1)
+            if len(contents) > size:
+                download.terminate()
+            elif download.wait():
+                raise ValueError(f"download failed for {path.name}")
+'''
+OVERLAY_RETRY = '''        # Use a file, not stdout: curl resets partial files when it retries.
+        with NamedTemporaryFile() as temporary:
+            result = run([
+                'curl', '--fail', '--silent', '--show-error', '--location',
+                '--proto', '=https', '--proto-redir', '=https',
+                '--connect-timeout', '12', '--max-time', '45',
+                '--retry', '3', '--retry-max-time', '110',
+                '--max-filesize', str(size), '--output', temporary.name,
+                '--', pin['url'],
+            ])
+            if result.returncode:
+                raise ValueError(f"download failed for {path.name} (curl {result.returncode})")
+            contents = temporary.read(size + 1)
+'''
+
+def patch_overlay(root):
+    script = root / "apply-texlive-overlay.py"
+    raw = script.read_bytes()
+    if hashlib.sha1(f"blob {len(raw)}\0".encode()+raw,usedforsecurity=False).hexdigest() != OVERLAY_BLOB:
+        raise ValueError("Pinned TeX Live overlay downloader blob mismatch")
+    text = replace_once(raw.decode("utf-8"), "from subprocess import PIPE, Popen", "from subprocess import run")
+    script.write_text(replace_once(text, OVERLAY_DOWNLOAD, OVERLAY_RETRY), encoding="utf-8")
+
+
 def patch_formats(root):
     script=root/"regen-formats.sh"
     raw=script.read_bytes()
@@ -119,7 +155,8 @@ def patch_formats(root):
       mod.ENV['ICU_DATA'] = '/rhmath-icu';
 '''
     script.write_text(replace_once(raw.decode("utf-8"),anchor,anchor+injection),encoding="utf-8")
-    print("Patched exact upstream format generator to mount verified ICU input",flush=True)
+    patch_overlay(root)
+    print("Patched pinned format generator and HTTPS package retries; package lock unchanged",flush=True)
 
 if __name__=="__main__":
     if len(sys.argv)==3 and sys.argv[1]=="--formats":
