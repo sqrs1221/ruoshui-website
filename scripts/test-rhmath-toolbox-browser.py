@@ -89,6 +89,27 @@ with sync_playwright() as pw:
             expect(result).to_have_text(expected)
         else:
             assert json.loads(result.text_content())[field] == expected
+    # The forward and inverse tools must agree at milliseconds and year limits.
+    for tool, values, status, wanted in [
+        ('timestamp', ('1.001', 's'), '完成（本机计算）', '1970-01-01T00:00:01.001Z'),
+        ('timestamp', ('-1.001', 's'), '完成（本机计算）', '1969-12-31T23:59:58.999Z'),
+        ('timestamp', ('8640000000000', 's'), '完成（本机计算）', '+275760-09-13T00:00:00.000Z'),
+        ('timestamp-inverse', ('+275760-09-13T00:00:00.000Z',), '完成（本机计算）', 8640000000000000),
+        ('timestamp', ('8640000000000.0001', 's'), '时间戳超出日期范围', None),
+    ]:
+        select(tool)
+        for index, value in enumerate(values):
+            page.locator('#fields input').nth(index).fill(value)
+        page.locator('#run').click()
+        expect(page.locator('#status')).to_have_text(status)
+        result = page.locator('#result')
+        if wanted is None:
+            expect(result).to_be_empty()
+            expect(page.locator('#download')).to_be_disabled()
+        elif tool == 'timestamp-inverse':
+            assert json.loads(result.text_content())['milliseconds'] == wanted
+        else:
+            expect(result).to_have_text(wanted)
     select('partition-plan')
     page.locator('#fields input').nth(0).fill('0.3')
     page.locator('#fields input').nth(1).fill('0.1,0.2')

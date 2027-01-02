@@ -503,3 +503,19 @@ for (const id of ['mortgage','mortgage-principal']) {
  assert.equal(one.total,1212);
  await assert.rejects(execute(id,['1e308','2','1200']),/计算结果超出可表示范围/);
 }
+
+for (const [input,unit,ms] of [
+ ['1.001','s',1001],['-1.001','s',-1001],['1.001e0','s',1001],['.001999','s',1],
+ ['-.0009','s',0],['1001.9','ms',1001],['-1.001e3','ms',-1001],
+ ['8640000000000.000','s',8640000000000000],
+ ['-8640000000000000','ms',-8640000000000000]
+]) {
+ const iso=await execute('timestamp',[input,unit]);
+ assert.equal(iso,new Date(ms).toISOString(),input);
+ assert.equal(JSON.parse(await execute('timestamp-inverse',[iso])).milliseconds,ms,input);
+}
+for(const [input,unit] of [['8640000000000.0001','s'],['-8640000000000000.1','ms'],['1e9999','s']])
+ await assert.rejects(execute('timestamp',[input,unit]),/时间戳超出日期范围/);
+for(const invalid of ['+010000-02-30T00:00Z','-000001-02-29T00:00Z','-000000-01-01T00:00Z'])
+ await assert.rejects(execute('timestamp-inverse',[invalid]),/日期无效/);
+assert.equal(JSON.parse(await execute('timestamp-inverse',['+010000-02-29T00:00Z'])).milliseconds,Date.UTC(10000,1,29));

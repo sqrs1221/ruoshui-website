@@ -30,10 +30,31 @@ function formatDay(d){
  if(year<0||year>9999)fail('计算结果超出四位年份范围');
  return d.toISOString().slice(0,10)
 }
+function unixToUtc(a,unit){
+ if(!['s','ms'].includes(unit))fail('单位 s 或 ms');
+ const raw=String(a).trim();
+ if(!raw)fail('请输入数值');
+ const m=/^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(raw);
+ if(!m||raw.length>200000)fail('请输入十进制时间戳');
+ const frac=m[3]??m[4]??'', full=(m[2]??'')+frac, digits=full.replace(/^0+/,'');
+ if(!digits)return new Date(0).toISOString();
+ // Place the decimal point after scaling, before converting to binary.
+ // As with Date, discard sub-millisecond precision toward zero.
+ const end=digits.length+(Number(m[5]??0)-frac.length)+(unit==='s'?3:0);
+ if(end<=0)return new Date(0).toISOString();
+ if(end>16)fail('时间戳超出日期范围');
+ const ms=Number(digits.slice(0,end).padEnd(end,'0')),max=8640000000000000;
+ if(ms>max||(ms===max&&/[1-9]/.test(digits.slice(end))))fail('时间戳超出日期范围');
+ return new Date(m[1]==='-'?-ms:ms).toISOString();
+}
 function parseIsoTime(a){
- const m=/^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d{1,3})?)?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(a);
+ const m=/^((?:\d{4}|[+-]\d{6})-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.\d{1,3})?)?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(a);
  if(!m||m[0]!==a)fail('请输入含时区的 ISO 日期时间（精确到毫秒）');
- day(m[1]);
+ const [yearText,monthText,dayText]=/^(.+)-(\d{2})-(\d{2})$/.exec(m[1]).slice(1);
+ const year=Number(yearText),month=Number(monthText),date=Number(dayText);
+ const leap=year%4===0&&(year%100!==0||year%400===0);
+ const monthLengths=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+ if(yearText==='-000000'||month<1||month>12||date<1||date>monthLengths[month-1])fail('日期无效');
  const t=Date.parse(a);if(!Number.isFinite(t))fail('无效时间');
  return json({seconds:t/1000,milliseconds:t});
 }
@@ -104,7 +125,7 @@ export const TOOLS=Object.freeze([
  op('length','data','长度换算',fields(['数值','1'],['原单位 m/km/cm/mm/in/ft/yd/mi','mi'],['目标单位','km']),(a,b,c)=>scale(a,b,c,'length')),
  op('bytes','data','字节换算（十进制/二进制）',fields(['数值','1'],['原单位 B/KB/MB/GB/TB/KiB/MiB/GiB/TiB','GiB'],['目标单位','MiB']),(a,b,c)=>scale(a,b,c,'bytes')),
  op('radix','data','任意进制整数转换',fields(['整数','FF'],['原进制','16'],['目标进制','2']),radix),
- op('timestamp','data','Unix 时间戳转 UTC',fields(['时间戳','0'],['单位 s/ms','s']),(a,b)=>{if(!['s','ms'].includes(b))fail('单位 s 或 ms');return new Date(num(a)*(b==='s'?1000:1)).toISOString()}),
+ op('timestamp','data','Unix 时间戳转 UTC',fields(['时间戳','0'],['单位 s/ms','s']),unixToUtc),
  op('timestamp-inverse','data','UTC 转 Unix 时间戳',fields(['ISO 日期时间','2026-01-01T00:00:00Z']),parseIsoTime),
  op('date-diff','data','日期间隔',fields(['开始日期','2026-01-01','date'],['结束日期','2026-02-01','date']),(a,b)=>(day(b)-day(a))/86400000),
  op('date-add','data','日期加减 / 保质期计算',fields(['起始日期','2026-01-01','date'],['天数','30']),(a,b)=>formatDay(new Date(+day(a)+bounded(b,-365000,365000)*86400000))),
