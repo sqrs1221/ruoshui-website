@@ -484,3 +484,22 @@ assert.match(screenCaptureError(new DOMException('Not supported','NotSupportedEr
 assert.match(screenCaptureError(new DOMException('Permission denied','NotAllowedError')),/未授权录屏/);
 assert.match(screenCaptureError(new DOMException('Capture blocked','NotReadableError')),/屏幕录制权限/);
 assert.match(screenCaptureError({name:'toString'}),/录屏未能启动/);
+
+assert.match(await execute('bmi',['1e308','1e155']),/^0[.]01 /);
+assert.ok(Math.abs(parseFloat(await execute('bmi',['1e-310','1e-160']))/1e10-1)<1e-12);
+assert.match(await execute('bmi',['65','1.70']),/^22[.]49 /);
+await assert.rejects(execute('bmi',['1e308','1e-155']),/计算结果超出可表示范围/);
+const largeContribution=JSON.parse(await execute('social-contribution',['1e308','1e308','50','100']));
+assert.equal(largeContribution.personal,5e307);
+assert.equal(largeContribution.employer,1e308);
+assert.equal(largeContribution.remainingBeforeTax,5e307);
+assert.equal(JSON.parse(await execute('social-contribution',['2000','1001','12.5','0'])).personal,125.13);
+for (const id of ['mortgage','mortgage-principal']) {
+ const zero=JSON.parse(await execute(id,['1e308','3','0']));
+ assert.equal(zero.interest,0);
+ assert.equal(zero.total,1e308);
+ const one=JSON.parse(await execute(id,['1200','1','12']));
+ assert.equal(one.interest,12);
+ assert.equal(one.total,1212);
+ await assert.rejects(execute(id,['1e308','2','1200']),/计算结果超出可表示范围/);
+}

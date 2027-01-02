@@ -66,6 +66,29 @@ with sync_playwright() as pw:
         else:
             result = float(page.locator('#result').text_content())
             assert result == 0 if expected_value == 0 else abs(result / expected_value - 1) < 1e-14
+    # Check the real form, including clearing the preceding successful result.
+    for tool, values, status, field, expected in [
+        ('bmi', ('1e308', '1e155'), '完成（本机计算）', None, '0.01 kg/m²（仅指标，不作诊断）'),
+        ('bmi', ('1e308', '1e-155'), '计算结果超出可表示范围', None, None),
+        ('social-contribution', ('1e308', '1e308', '50', '100'), '完成（本机计算）', 'personal', 5e307),
+        ('mortgage', ('1e308', '2', '0'), '完成（本机计算）', 'total', 1e308),
+        ('mortgage', ('1e308', '2', '1200'), '计算结果超出可表示范围', None, None),
+        ('mortgage-principal', ('1e308', '2', '0'), '完成（本机计算）', 'total', 1e308),
+        ('mortgage-principal', ('1e308', '2', '1200'), '计算结果超出可表示范围', None, None),
+    ]:
+        select(tool)
+        for index, value in enumerate(values):
+            page.locator('#fields input').nth(index).fill(value)
+        page.locator('#run').click()
+        expect(page.locator('#status')).to_have_text(status)
+        result = page.locator('#result')
+        if expected is None:
+            expect(result).to_be_empty()
+            expect(page.locator('#download')).to_be_disabled()
+        elif field is None:
+            expect(result).to_have_text(expected)
+        else:
+            assert json.loads(result.text_content())[field] == expected
     select('partition-plan')
     page.locator('#fields input').nth(0).fill('0.3')
     page.locator('#fields input').nth(1).fill('0.1,0.2')

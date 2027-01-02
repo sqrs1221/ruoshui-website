@@ -63,7 +63,9 @@ function diff(a,b){
 function encode64(v){const bytes=new TextEncoder().encode(text(v));let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s)}
 function decode64(v){return new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(text(v)),c=>c.charCodeAt(0)))}
 function color(a){const s=text(a).trim(),m=s.match(/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i);if(!m)fail('请输入 HEX 色值');const h=m[1].length===3?[...m[1]].map(c=>c+c).join(''):m[1];const [r,g,b]=[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)),[R,G,B]=[r,g,b].map(x=>x/255),max=Math.max(R,G,B),min=Math.min(R,G,B),d=max-min,l=(max+min)/2;let hue=0;if(d)hue=60*(max===R?((G-B)/d+6)%6:max===G?(B-R)/d+2:(R-G)/d+4);return json({hex:'#'+h.toUpperCase(),rgb:[r,g,b],hsl:[+hue.toFixed(2),+(d?100*d/(1-Math.abs(2*l-1)):0).toFixed(2),+(l*100).toFixed(2)]})}
-function mortgage(a,b,c){const principal=num(a),months=bounded(b,1,1200),rate=num(c)/1200;if(principal<=0||rate<0||rate>1)fail('金额或利率无效');const monthly=rate?principal*rate/(-Math.expm1(-months*Math.log1p(rate))):principal/months;return json({monthly:+monthly.toFixed(2),total:+(monthly*months).toFixed(2),interest:+(monthly*months-principal).toFixed(2),method:'等额本息；固定利率，不含费用'})}
+function finiteAmount(n){if(!Number.isFinite(n))fail('计算结果超出可表示范围');return n}
+function money(n){return +finiteAmount(n).toFixed(2)}
+function mortgage(a,b,c){const principal=num(a),months=bounded(b,1,1200),rate=num(c)/1200;if(principal<=0||rate<0||rate>1)fail('金额或利率无效');const factor=rate?rate/(-Math.expm1(-months*Math.log1p(rate))):1/months;const monthly=rate?principal*factor:principal/months,total=rate?principal*Math.max(1,factor*months):principal;return json({monthly:money(monthly),total:money(total),interest:money(total-principal),method:'等额本息；固定利率，不含费用'})}
 function rmb(a){
  const s=String(a).trim();if(!/^\d{1,12}(?:\.\d{1,2})?$/.test(s))fail('请输入0至999999999999.99，最多两位小数');
  const [whole,fraction='']=s.split('.'),digits='零壹贰叁肆伍陆柒捌玖',units=['','拾','佰','仟'],groups=['','万','亿'];
@@ -72,8 +74,8 @@ function rmb(a){
  const j=Number((fraction+'00')[0]),fen=Number((fraction+'00')[1]);
  return (out||'零')+'元'+(j?digits[j]+'角':fen?'零':'')+(fen?digits[fen]+'分':j?'':'整')
 }
-function contribution(a,b,c,d){const salary=num(a),base=num(b),personal=num(c),company=num(d);if(salary<0||base<0||personal<0||personal>100||company<0||company>100)fail('参数超限');const own=base*personal/100,employer=base*company/100;return json({personal:+own.toFixed(2),employer:+employer.toFixed(2),remainingBeforeTax:+(salary-own).toFixed(2),scope:'用户指定合计费率；不含各地区基数上下限及个税'})}
-function equalPrincipal(a,b,c){const p=num(a),n=bounded(b,1,1200),r=num(c)/1200;if(p<=0||r<0||r>1)fail('金额或利率无效');const principal=p/n,interest=p*r*(n+1)/2;return json({first:+(principal+p*r).toFixed(2),last:+(principal+principal*r).toFixed(2),monthlyDecrease:+(principal*r).toFixed(2),interest:+interest.toFixed(2),total:+(p+interest).toFixed(2),scope:'等额本金；固定利率，不含费用'})}
+function contribution(a,b,c,d){const salary=num(a),base=num(b),personal=num(c),company=num(d);if(salary<0||base<0||personal<0||personal>100||company<0||company>100)fail('参数超限');const own=base*(personal/100),employer=base*(company/100);return json({personal:money(own),employer:money(employer),remainingBeforeTax:money(salary-own),scope:'用户指定合计费率；不含各地区基数上下限及个税'})}
+function equalPrincipal(a,b,c){const p=num(a),n=bounded(b,1,1200),r=num(c)/1200;if(p<=0||r<0||r>1)fail('金额或利率无效');const principal=p/n,interest=p*(r*((n+1)/2));return json({first:money(principal+p*r),last:money(principal+principal*r),monthlyDecrease:money(principal*r),interest:money(interest),total:money(p+interest),scope:'等额本金；固定利率，不含费用'})}
 function partition(a,b){
  const parts=text(b).split(',');
  if(parts.length>32)fail('最多支持32个分区');
@@ -106,7 +108,7 @@ export const TOOLS=Object.freeze([
  op('timestamp-inverse','data','UTC 转 Unix 时间戳',fields(['ISO 日期时间','2026-01-01T00:00:00Z']),parseIsoTime),
  op('date-diff','data','日期间隔',fields(['开始日期','2026-01-01','date'],['结束日期','2026-02-01','date']),(a,b)=>(day(b)-day(a))/86400000),
  op('date-add','data','日期加减 / 保质期计算',fields(['起始日期','2026-01-01','date'],['天数','30']),(a,b)=>formatDay(new Date(+day(a)+bounded(b,-365000,365000)*86400000))),
- op('bmi','data','BMI 计算',fields(['体重 kg','65'],['身高 m','1.70']),(a,b)=>{const w=num(a),h=num(b);if(w<=0||h<=0)fail('体重及身高必须为正');return (w/h**2).toFixed(2)+' kg/m²（仅指标，不作诊断）'}),
+ op('bmi','data','BMI 计算',fields(['体重 kg','65'],['身高 m','1.70']),(a,b)=>{const w=num(a),h=num(b);if(w<=0||h<=0)fail('体重及身高必须为正');return finiteAmount((w/h)/h).toFixed(2)+' kg/m²（仅指标，不作诊断）'}),
  op('mortgage','data','房贷等额本息估算',fields(['贷款本金','1000000'],['月数','360'],['年利率 %','3.1']),mortgage),
  op('investment','data','投资复利情景计算',fields(['本金','10000'],['年数','5'],['假设年收益率 %','3']),(a,b,c)=>{const p=num(a),n=num(b),r=num(c)/100;if(p<0||n<0||n>100||r< -1)fail('参数超限');const end=num(p*(1+r)**n);return json({end:+end.toFixed(2),gain:+(end-p).toFixed(2),scope:'固定收益率假设，不保证实际收益'})}),
  op('dedupe','text','文本按行去重',fields(['文本','苹果\n香蕉\n苹果','textarea']),a=>[...new Set(lines(a))].join('\n')),
