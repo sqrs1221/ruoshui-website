@@ -125,12 +125,64 @@ jobs:
           curl --fail --location --retry 2 --max-time 120 --max-filesize 21953264 https://raw.githubusercontent.com/TeX-Live/texlive-source/f26cc5ed05a1f784d1e694fe5b9cfc3ce992c03d/libs/icu/icu-src/source/data/in/icudt78l.dat -o "$RUNNER_TEMP/format-icu.dat"
           test "$(git hash-object "$RUNNER_TEMP/format-icu.dat")" = 49fcbac3ae8a124900f7ff530e9e898e5275e47e
           test "$(wc -c < "$RUNNER_TEMP/format-icu.dat")" = 21953264
+      - name: Derive the archive cache key from the exact upstream lock
+        id: format_archive_lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(sha256sum "$RUNNER_TEMP/format-source/texlive-packages.lock.json" | cut -d ' ' -f 1)"
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Restore only exact locked package archives
+        id: format_archives
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/format-texlive-archives
+          key: rhmath-siglum-format-archives-v1-${{ steps.format_archive_lock.outputs.sha256 }}
+      - name: Fetch missing archives and verify every locked archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - "$RUNNER_TEMP/format-source" "$RUNNER_TEMP/format-texlive-archives" <<'PY'
+          import json, runpy, sys, time
+          from pathlib import Path
+          source, cache = map(Path, sys.argv[1:])
+          packages = json.loads((source / "texlive-packages.lock.json").read_text())["packages"]
+          read_package = runpy.run_path(str(source / "apply-texlive-overlay.py"))["read_package"]
+          expected = {f"{name}.r{pin['revision']}.tar.xz" for name, pin in packages.items()}
+          cache.mkdir(exist_ok=True)
+          if cache.is_symlink() or any(p.name not in expected or p.is_symlink() or not p.is_file() for p in cache.iterdir()):
+              raise SystemExit("unexpected entry in locked format archive cache")
+          for name, pin in sorted(packages.items()):
+              archive = cache / f"{name}.r{pin['revision']}.tar.xz"
+              if archive.exists() and archive.stat().st_size != int(pin["containersize"]):
+                  raise SystemExit(f"size mismatch for cached {archive.name}")
+              for attempt in range(3):
+                  try:
+                      read_package(cache, name, pin)
+                      break
+                  except (OSError, ValueError) as error:
+                      if archive.exists() or attempt == 2:
+                          raise
+                      print(f"retrying locked package {name}: {error}", flush=True)
+                      time.sleep(2 ** attempt)
+          if {p.name for p in cache.iterdir()} != expected:
+              raise SystemExit("incomplete format archive cache")
+          print(f"Verified all {len(expected)} locked format archives")
+          PY
+      - name: Save only the complete verified archive set
+        if: ${{ steps.format_archives.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/format-texlive-archives
+          key: rhmath-siglum-format-archives-v1-${{ steps.format_archive_lock.outputs.sha256 }}
       - name: Generate all three formats with the repaired WASM and locked packages
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/format-source"
           export RHMATH_ICU_DATA="$RUNNER_TEMP/format-icu.dat"
+          export BUSYTEX_TEXLIVE_ARCHIVES="$RUNNER_TEMP/format-texlive-archives"
           make build/texlive-basic.txt
           bash regen-formats.sh
           make verify-basic-formats
