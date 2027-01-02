@@ -439,6 +439,28 @@ assert.equal(unique.status,'matched');assert.equal(unique.countryCode,'AU');asse
 console.log('2352 regional postal records, IPv4/IPv6 parsing, strict audit, query conflict isolation and local geolocation passed.');
 
 // Public input edge cases verified with independent expected results.
+// Finite boundary conversions, absolute zero and actual overflow.
+for(const [from,zero] of Object.entries({C:-273.15,F:-459.67,K:0})){
+ for(const [to,target] of Object.entries({C:-273.15,F:-459.67,K:0})){
+  assert.equal(await execute('temperature',[String(zero),from,to]),String(target));
+  await assert.rejects(execute('temperature',[String(zero-1e-10),from,to]),/低于绝对零度/);
+ }
+ assert.equal(await execute('temperature',['1e308',from,from]),'1e+308');
+}
+for(const [value,from,to,target] of [
+ ['1e308','F','C',5.555555555555556e307],
+ ['9e307','C','F',1.62e308],
+ ['9e307','K','F',1.62e308],
+ ['212','F','K',373.15],
+ ['-40','F','C',-40],
+ ['-40','C','F',-40],
+ ['32.00000000000001','F','C',3.947459643111668e-15]
+]){
+ const got=Number(await execute('temperature',[value,from,to]));
+ assert.ok(Number.isFinite(got)&&Math.abs(got/target-1)<1e-14,[value,from,to,got]);
+}
+await assert.rejects(execute('temperature',['1e308','C','F']),/换算结果超出可表示范围/);
+await assert.rejects(execute('temperature',['1e308','K','F']),/换算结果超出可表示范围/);
 assert.equal(await execute('length',['1e308','mi','mi']),'1e+308');
 assert.equal(await execute('length',['1e308','mi','km']),'1.609344e+308');
 assert.equal(JSON.parse(await execute('partition-plan',['0.3','0.1,0.2'])).remainingGiB,0);

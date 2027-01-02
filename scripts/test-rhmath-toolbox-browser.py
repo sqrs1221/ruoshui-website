@@ -48,6 +48,24 @@ with sync_playwright() as pw:
     page.locator('#run').click()
     expect(page.locator('#status')).to_have_text('计算结果超出四位年份范围')
     expect(page.locator('#download')).to_be_disabled()
+    select('temperature')
+    fields = page.locator('#fields input')
+    for value, source, target, expected_status, expected_value in [
+        ('1e308', 'F', 'C', '完成（本机计算）', 5.555555555555556e307),
+        ('1e308', 'F', 'F', '完成（本机计算）', 1e308),
+        ('-459.67', 'F', 'K', '完成（本机计算）', 0),
+        ('-459.670001', 'F', 'F', '低于绝对零度', None),
+        ('1e308', 'C', 'F', '换算结果超出可表示范围', None),
+    ]:
+        for index, entry in enumerate((value, source, target)):
+            fields.nth(index).fill(entry)
+        page.locator('#run').click()
+        expect(page.locator('#status')).to_have_text(expected_status)
+        if expected_value is None:
+            expect(page.locator('#download')).to_be_disabled()
+        else:
+            result = float(page.locator('#result').text_content())
+            assert result == 0 if expected_value == 0 else abs(result / expected_value - 1) < 1e-14
     select('partition-plan')
     page.locator('#fields input').nth(0).fill('0.3')
     page.locator('#fields input').nth(1).fill('0.1,0.2')

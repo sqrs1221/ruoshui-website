@@ -8,7 +8,21 @@ const json=v=>JSON.stringify(v,null,2);
 const lines=v=>text(v).split(/\r\n|\n|\r/);
 const units={length:{m:1,km:1000,cm:.01,mm:.001,in:.0254,ft:.3048,yd:.9144,mi:1609.344},bytes:{B:1,KB:1000,MB:1e6,GB:1e9,TB:1e12,KiB:1024,MiB:1048576,GiB:1073741824,TiB:1099511627776}};
 function scale(a,b,c,kind){const u=units[kind];if(!Object.hasOwn(u,b)||!Object.hasOwn(u,c))fail('未知单位');return num(num(a)*(u[b]/u[c]))}
-function temp(a,b,c){if(!['C','F','K'].includes(b)||!['C','F','K'].includes(c))fail('单位应为 C/F/K');const n=num(a),k=b==='K'?n:b==='C'?n+273.15:(n-32)*5/9+273.15;if(k<0)fail('低于绝对零度');return c==='K'?k:c==='C'?k-273.15:(k-273.15)*9/5+32}
+const absoluteZero={C:-273.15,F:-459.67,K:0};
+function temp(a,b,c){
+ if(!Object.hasOwn(absoluteZero,b)||!Object.hasOwn(absoluteZero,c))fail('单位应为 C/F/K');
+ const n=num(a);
+ if(n<absoluteZero[b])fail('低于绝对零度');
+ if(b===c)return n;
+ if(n===absoluteZero[b])return absoluteZero[c];
+ // Scale by the final ratio, not by its numerator first. Route F to C
+ // directly so values near freezing do not lose precision through kelvins.
+ const value=b==='F'?(c==='C'?(n-32)*(5/9):(n-absoluteZero.F)*(5/9))
+             :c==='F'?(b==='C'?n*(9/5)+32:n*(9/5)+absoluteZero.F)
+             :b==='C'?n-absoluteZero.C:n+absoluteZero.C;
+ if(!Number.isFinite(value))fail('换算结果超出可表示范围');
+ return Math.max(value,absoluteZero[c]);
+}
 function radix(a,b,c){const from=bounded(b,2,36),to=bounded(c,2,36),s=text(a).trim();if(!/^-?[0-9a-z]+$/i.test(s)||s.length>2048)fail('请输入最多2048位整数');let n=0n;for(const ch of s.replace(/^-/,'').toLowerCase()){const d=parseInt(ch,36);if(d>=from)fail('数字与进制不符');n=n*BigInt(from)+BigInt(d)}return (s.startsWith('-')?-n:n).toString(to)}
 function day(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(s))fail('日期格式 YYYY-MM-DD');const d=new Date(s+'T00:00:00Z');if(!Number.isFinite(+d)||d.toISOString().slice(0,10)!==s)fail('日期无效');return d}
 function formatDay(d){
