@@ -396,7 +396,22 @@ jobs:
   assert.throws(()=>verifyIntegrationTrigger(acceptance.replace("      - 'ruoshui/integration-*'","      - 'ruoshui/integration-obsolete'")));
   assert.throws(()=>verifyIntegrationTrigger(acceptance.replace("      - 'ruoshui/integration-*'","      - 'ruoshui/integration-*'\n      - '!ruoshui/integration-release-*'")));
   assert.throws(()=>verifyIntegrationTrigger(acceptance.replaceAll("      - 'scripts/ruoshui-release-readback.mjs'\n","")));
-  assert.match(acceptance,/^on:\s*\n\s+workflow_call:\s*\n\s+workflow_dispatch:/m);
+  function verifyMatchedRehearsal(workflow, caller){
+    assert.match(workflow,/^on:\n  workflow_call:\n    inputs:\n      matched_preview_artifact_id:\n        description: [^\n]+\n        type: string\n        default: ''\n  workflow_dispatch:/m);
+    assert.equal((workflow.match(/artifact-ids: \$\{\{ inputs\.matched_preview_artifact_id \}\}/g)||[]).length,2);
+    assert.equal((workflow.match(/rh-siglum-preview-replay\.py replay/g)||[]).length,2);
+    assert.match(workflow,/--smoke --require-packed-wasm/);
+    assert.match(workflow,/--verify-matching-xdv --require-packed-wasm/);
+    assert.match(workflow,/test-rh-siglum-replayed-sdk\.py/);
+    assert.doesNotMatch(workflow,/run-id:|github-token:/);
+    assert.match(caller,/^  formal-rehearsal:\n    needs: differential\n(?:    #[^\n]*\n)*    uses: \.\/\.github\/workflows\/rhmath-main-latex-acceptance\.yml\n    with:\n      matched_preview_artifact_id: \$\{\{ needs\.differential\.outputs\.replayed_preview_artifact_id \|\| 'missing' \}\}$/m);
+    assert.doesNotMatch(caller,/secrets\s*:|CLOUDFLARE_API_TOKEN|continue-on-error:\s*true/);
+  }
+  const matchedCaller=await readFile(resolve('.github/workflows/rhmath-siglum-icu-candidate.yml'),'utf8');
+  verifyMatchedRehearsal(acceptance,matchedCaller);
+  assert.throws(()=>verifyMatchedRehearsal(acceptance.replace("default: ''","default: 'latest'"),matchedCaller));
+  assert.throws(()=>verifyMatchedRehearsal(acceptance,matchedCaller.replace("|| 'missing'","|| ''")));
+  assert.throws(()=>verifyMatchedRehearsal(acceptance.replace('artifact-ids:','run-id:'),matchedCaller));
   assert.match(acceptance,/^  short-link-browser:\s*\n\s+uses: \.\/\.github\/workflows\/ruoshui-short-links-browser\.yml$/m);
   const shortBrowser=await readFile(resolve('.github/workflows/ruoshui-short-links-browser.yml'),'utf8');
   function verifyShortBrowserApt(workflow){

@@ -30,6 +30,7 @@ on:
       - 'scripts/test-rh-siglum-gzip-transport.py'
       - 'scripts/rh-siglum-packed-wasm.mjs'
       - 'scripts/test-rh-siglum-packed-wasm.mjs'
+      - '.github/workflows/rhmath-main-latex-acceptance.yml'
       - '.github/workflows/rhmath-siglum-icu-candidate.yml'
       - '.github/workflows/rhmath-siglum-icu-source.yml'
   pull_request:
@@ -59,6 +60,7 @@ on:
       - 'scripts/test-rh-siglum-gzip-transport.py'
       - 'scripts/rh-siglum-packed-wasm.mjs'
       - 'scripts/test-rh-siglum-packed-wasm.mjs'
+      - '.github/workflows/rhmath-main-latex-acceptance.yml'
       - '.github/workflows/rhmath-siglum-icu-candidate.yml'
       - '.github/workflows/rhmath-siglum-icu-source.yml'
 permissions:
@@ -68,3 +70,10 @@ jobs:
     # One actual source rebuild, followed by the original two controls and
     # the repaired engine. A data-only experiment is not a release candidate.
     uses: ./.github/workflows/rhmath-siglum-icu-source.yml
+  formal-rehearsal:
+    needs: differential
+    # Do not run against an empty handoff (which is the old runtime control).
+    # A missing producer output is deliberately invalid and fails closed.
+    uses: ./.github/workflows/rhmath-main-latex-acceptance.yml
+    with:
+      matched_preview_artifact_id: ${{ needs.differential.outputs.replayed_preview_artifact_id || 'missing' }}
