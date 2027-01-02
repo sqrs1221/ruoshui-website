@@ -4,6 +4,8 @@ No manuscript, account credentials, network uploads or production changes.
 import hashlib, json, os, pathlib, re, subprocess, tempfile, threading
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from functools import partial
+from urllib.parse import urlsplit
+from rhmath_matched_sdk_transport import PACK_PATH, deliver, verify_response
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from playwright.sync_api import sync_playwright, expect
 import sys
@@ -14,13 +16,25 @@ for test_file in ('test-rh-latex-runtime-integrity.py', 'rhmath_browser_wasm_ide
 # 先使用真实 Chromium 和回环合成资源验证主动交付契约。
 subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name('test-rh-wasm-controlled-browser.py'))], check=True, timeout=120)
 root=pathlib.Path(os.environ.get("RHMATH_LATEX_DIST","dist-rh-latex")).resolve()
+scratch_value=os.environ.get("RHMATH_MATCHED_SDK_SCRATCH")
+scratch=pathlib.Path(scratch_value).resolve(strict=True) if scratch_value else None
+matched=json.loads((scratch/"profile.json").read_text()) if scratch else None
+if scratch is not None and (not isinstance(matched,dict) or set(matched)!={"pack","raw"}):
+    raise ValueError("Malformed matched candidate SDK profile")
 class Handler(SimpleHTTPRequestHandler):
+    def translate_path(self, path):
+        name=urlsplit(path).path
+        if matched and name in ("/sdk-probe.html","/static/latex/sdk-probe.js"):
+            return str(scratch / name[1:])
+        return super().translate_path(path)
     def end_headers(self):
         self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://packages.siglum.org; object-src 'none'; base-uri 'none'")
         super().end_headers()
 server=ThreadingHTTPServer(("127.0.0.1",0),partial(Handler,directory=str(root)))
 threading.Thread(target=server.serve_forever,daemon=True).start()
-url=f"http://127.0.0.1:{server.server_port}/sdk-probe.html"
+origin=f"http://127.0.0.1:{server.server_port}"
+url=origin+"/sdk-probe.html"
+target=origin+PACK_PATH if matched else TARGET
 # Hash actual staged local assets, independently of the browser outcome.
 # This does not hash remotely fetched WASM or establish upstream causation.
 def local_runtime_identity():
@@ -100,9 +114,12 @@ def font_readback(log, expected_size, expected_md5):
         result[key]={"status":state,"observed":values,"expected":expected}
     return result
 
-runtime_identity=local_runtime_identity()
+runtime_identity=({"kind":"siglum-matched-candidate", "releaseReady":False, **matched,
+                   "remoteReadback":{"status":"verified", "scope":"Sealed same-run local bytes; matched pack HTTP delivery checked per fixture"}}
+                  if matched else local_runtime_identity())
 try:
-    runtime_identity["remoteReadback"]=remote_runtime_identity(runtime_identity)
+    if not matched:
+        runtime_identity["remoteReadback"]=remote_runtime_identity(runtime_identity)
 except Exception as error:
     # Keep the differential fixtures running even if independent readback fails.
     runtime_identity["remoteReadback"]={"status":"failed","path":"wasm/busytex.wasm","expectedSha256":runtime_identity["upstreamWasmSha256"],"reason":str(error)[:300]}
@@ -117,9 +134,21 @@ try:
         for mode,fixture in cases:
             context=browser.new_context(service_workers="block")
             wasm_responses=[]
+            raw_requests=[]
+            matching_requests=set()
+            def capture_request(request):
+                parsed=urlsplit(request.url)
+                if matched and parsed.path.endswith(("/busytex.wasm","/icu-rebuilt.wasm")):
+                    raw_requests.append(request.url)
+                if matched and request.url.startswith(origin + "/static/latex/"):
+                    matching_requests.add(parsed.path)
+            context.on('request',capture_request)
+            if matched:
+                context.route("**/busytex.wasm",lambda route:route.abort())
+                context.route("**/icu-rebuilt.wasm",lambda route:route.abort())
             wasm_overflow=[False]
             def capture_wasm(response):
-                if response.url==TARGET:
+                if response.url==target:
                     if len(wasm_responses)<4:
                         wasm_responses.append(response)
                     else:
@@ -132,12 +161,13 @@ try:
                     try:
                         if len(delivered)+len(delivery_errors)>=4:
                             raise ValueError('Excessive controlled WASM requests')
-                        delivered.append(verify_and_deliver(route,runtime_identity['upstreamWasmSha256']))
+                        delivered.append(deliver(route,target,matched) if matched else
+                                         verify_and_deliver(route,runtime_identity['upstreamWasmSha256']))
                     except Exception as error:
                         delivery_errors.append(str(error)[:300])
                         try:route.abort()
                         except Exception:pass
-                context.route(TARGET,controlled_route)
+                context.route(target,controlled_route)
             def controlled_identity():
                 if mode!='controlled':return None
                 observed=[response.status for response in wasm_responses]
@@ -145,6 +175,12 @@ try:
                 return {'status':'verified' if ok else 'failed','delivered':delivered,'observedStatuses':observed,'errors':delivery_errors,'scope':'CI route verified and fulfilled decoded bytes; not passive response or instance attestation'}
             def browser_identity():
                 try:
+                    if matched:
+                        if len(wasm_responses)!=1 or wasm_overflow[0]:
+                            raise ValueError("Expected one complete matched SDK pack response")
+                        response=wasm_responses[0]
+                        verify_response(response,response.request,target,matched)
+                        return {"status":"verified","responses":[matched]}
                     return verify_browser_wasm(wasm_responses,runtime_identity['upstreamWasmSha256'],wasm_overflow[0])
                 except Exception as error:
                     return {'status':'failed','reason':str(error)[:300],'observedResponses':len(wasm_responses),'overflow':wasm_overflow[0]}
@@ -201,6 +237,13 @@ try:
                 r["mode"]=mode
                 r["browserWasmIdentity"]=browser_identity() if mode=="direct" else None
                 r["controlledWasmIdentity"]=controlled_identity()
+                if matched:
+                    engine="pdflatex" if fixture=="pdf-default" else "xelatex"
+                    prefix="/static/latex/"
+                    required_paths={prefix+name for name in ("worker-matching.js","icu-rebuilt.js",
+                                     "icudt78l.dat","icu-matching/"+engine+".fmt")}
+                    assert not raw_requests and required_paths <= matching_requests, (raw_requests,required_paths-matching_requests)
+                    r["matchedAssetsVerified"]=True
                 if native_control:
                     r["nativeControl"]=native_control
                     native_control["texReadback"]=native_readback
@@ -261,9 +304,13 @@ def required_fixture_failures(rows, required):
 required_failures=required_fixture_failures(out,required)
 print(json.dumps({"requiredFixtureFailures":required_failures},ensure_ascii=False),flush=True)
 report={"schema":"rhmath-sdk-differential-v3","fixtures":out,"requiredFixtureFailures":required_failures,"runtimeIdentity":runtime_identity,"scope":"Unmodified direct SDK fixtures plus separate controlled fixed-byte delivery fixtures. Passive cache evidence remains diagnostic; controlled delivery is not instance attestation."}
-path=pathlib.Path(os.environ.get("RUNNER_TEMP",tempfile.gettempdir()))/"rhmath-sdk-probe.json"
+path=pathlib.Path(os.environ.get("RUNNER_TEMP",tempfile.gettempdir()))/(
+    "rhmath-matched-sdk-differential-not-release.json" if matched else "rhmath-sdk-probe.json")
 path.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf8")
 assert runtime_identity["remoteReadback"]["status"]=="verified", "Independent runtime identity readback not verified; see report"
+if matched:
+    assert all(r.get("matchedAssetsVerified") for r in out), "Missing matched runtime requests or unexpected raw fallback"
+    assert all((r.get("browserWasmIdentity") or {}).get("status")=="verified" for r in out if r["mode"]=="direct"), "Matched direct SDK delivery not verified"
 assert len(out)==len(cases) and {(r["mode"],r["id"]) for r in out}==set(cases), "Missing diagnostic fixtures"
 # Native controls are prerequisites for a meaningful differential. Never treat
 # missing kpsewhich/xelatex or malformed readback as evidence of a WASM font defect.

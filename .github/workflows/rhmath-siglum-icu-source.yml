@@ -288,7 +288,7 @@ jobs:
   replay:
     needs: differential
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 125
     outputs:
       verified_artifact_id: ${{ steps.replay_evidence.outputs.artifact_id }}
     steps:
@@ -342,12 +342,31 @@ jobs:
           "$RUNNER_TEMP/replay-venv/bin/python" -u scripts/test-rh-latex-browser.py --modules-only
           "$RUNNER_TEMP/replay-venv/bin/python" -u scripts/test-rh-latex-browser.py --verify-matching-xdv --require-packed-wasm
           python3 -B scripts/rh-siglum-preview-replay.py verify-site
-      - name: Run the canonical SDK fixtures on the exact replayed site assets
+      - name: Install independent native font controls for the matched SDK differential
+        run: |
+          set -euo pipefail
+          python3 scripts/test-rhmath-ubuntu-apt.py
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_OS="$RUNNER_OS" python3 scripts/prepare-rhmath-ubuntu-apt.py
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=180 -o Acquire::Retries=3 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 install -y texlive-xetex texlive-latex-extra texlive-fonts-recommended fonts-dejavu-core
+          xelatex --version
+          test -s "$(kpsewhich lmroman10-regular.otf)"
+          test -s /usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf
+      - name: Run the complete direct and controlled SDK differential on the exact replayed site assets
         run: |
           set -euo pipefail
           export RHMATH_LATEX_DIST="$RUNNER_TEMP/candidate-site"
+          python3 -B scripts/test-rhmath-matched-sdk-transport.py
           "$RUNNER_TEMP/replay-venv/bin/python" -B -u scripts/test-rh-siglum-replayed-sdk.py
           python3 -B scripts/rh-siglum-preview-replay.py verify-site
+      - name: Preserve the matched SDK differential report (not release)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: siglum-matched-sdk-differential-not-release
+          path: ${{ runner.temp }}/rhmath-matched-sdk-differential-not-release.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Rehearse the complete candidate's Pages HTTP routes without cloud credentials
         run: |
           set -euo pipefail

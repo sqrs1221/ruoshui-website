@@ -38,3 +38,7 @@ python scripts/test-rhmath-toolbox-browser.py http://127.0.0.1:8000 --bundled
 WASM 发布体积诊断：32,287,337 字节的实际候选不可直接放入 Pages 的 25 MiB 单文件预算。固定 gzip 参数后，历史候选压缩至 12,713,001 字节；本地 Chromium 在正确的 Content-Encoding 和 MIME 下读回原始 SHA-256，并通过 WebAssembly.compileStreaming。缺少编码头或改动字节均拒绝。此证据只检验传输方案，不配置 Cloudflare、正式资产 URL 或生产开关。
 
 候选工作台已另接入直接读取同源 `.pack` 的路径：浏览器按固定长度与摘要分别检查压缩和解压后的字节，再将编译模块交给现有 Worker。不需要 Cloudflare 强制返回压缩头。共享和隔离两种入口均纳入真实出 PDF 验收；每个冷启动用新浏览器环境，禁止退回裸 WASM。此路径只在临时候选构建生效，未改变生产清单及默认引擎。
+
+### 候选引擎与正式 SDK 用例对照
+
+候选重放现在执行与正式流程相同的 15 个固定用例，分别走直连和受控交付，共 30 项。保留独立运行的原生 OTF/TTF 字体对照、PDF 正文回读、内核初始化与 TFM 阳性对照。两种路径均核对同源压缩包和解压后内核的长度及摘要，并禁止回退到裸 WASM。测试入口生成在临时目录，不写入待发布站点。报告 `siglum-matched-sdk-differential-not-release` 同时列出必过用例和诊断用例，后者不能抵消正式必过项失败；整套流程仍不授权生产发布。
